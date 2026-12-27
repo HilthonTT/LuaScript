@@ -24,28 +24,30 @@
   <img src="website/public/media/run.gif" alt="Writing a typed LuaScript program and running it" width="760">
 </p>
 
-The syntax tracks Lua 5.4: the same chunks, scoping rules, metatables,
-coroutines and standard-library shape. Optional type annotations are checked at
-compile time and erased before bytecode, so untyped Lua runs unchanged and typed
-code costs nothing at run time.
+LuaScript keeps Lua 5.4's syntax, metatables, coroutines and standard library, and
+adds optional types, tagged enums, pattern matching and a large set of built-in
+modules. Types are checked before the program starts and then erased, so typed
+code runs exactly as fast as untyped code.
 
 ## Install
+
+With Go 1.27 or later:
 
 ```sh
 go install github.com/hilthontt/luascript/v3/cmd/luascript@latest
 ```
 
-Or download a prebuilt binary for Linux, macOS or Windows from
-[Releases](https://github.com/HilthonTT/LuaScript/releases), or build from
-source with `go build -o luascript ./cmd/luascript`. See
-[Installation](https://hilthontt.github.io/LuaScript/docs/installation/).
+Prebuilt binaries for Linux, macOS and Windows are on the
+[releases page](https://github.com/HilthonTT/LuaScript/releases), each with a
+SHA-256 checksum. The Windows binary is not code-signed, so SmartScreen may warn
+the first time you run it. To build from source, clone the repository and run
+`go build -o luascript ./cmd/luascript`. The
+[installation guide](https://hilthontt.github.io/LuaScript/docs/installation/) covers the details.
 
-## A taste
+## A quick look
 
 ```lua
 --!strict
-type Planet = { name: string, moons: number, rings: string? }
-
 enum Shape
     Circle(number),
     Rect(number, number),
@@ -59,41 +61,74 @@ local function area(s: Shape): number
     return 0
 end
 
-local p: Planet = { name = "Mars", moons = 2 }
-print(`{p.name} has {p.moons} moons`)    -- Mars has 2 moons
-print(area(Shape.Rect(3, 4)))             -- 12
-print(p.rings ?? "no rings")              -- no rings
+type Planet = { name: string, moons: number, rings: string? }
+local mars: Planet = { name = "Mars", moons = 2 }
+
+print(`{mars.name} has {mars.moons} moons`)   -- Mars has 2 moons
+print(mars.rings ?? "no rings")               -- no rings
+print(area(Shape.Rect(3, 4)))                 -- 12
 ```
 
-```sh
-luascript planets.lsc     # run a script
-luascript                 # start the REPL
+Mistakes are reported before anything runs. Write `Shape.Rect(3, "4")`, or add a
+`Unit` variant and forget to handle it, and you get:
+
+```text
+luascript: Type "string" could not be converted into "number" at line 20
+luascript: `match` on enum "Shape" does not handle 1 case: Shape.Unit at line 9
 ```
 
-## What you get
+The modules ship inside the binary, so there is nothing else to install:
 
-- **Lua 5.4 at heart**: metatables, coroutines, closures, `goto`, integer
-  subtypes, `<const>`/`<close>` and the full pattern library.
-- **Gradual types**: unions, optionals, literal types, generics with
-  constraints, interfaces, intersections and narrowing. The standard library is
-  typed, so `math.sqrt(true)` is a compile error.
-- **Structs, tagged enums and `match`**, with exhaustiveness checking.
-- **Modern syntax**: `?.`, `??`, `|>`, destructuring, spread, `continue`,
-  if-expressions, default parameters and string interpolation.
-- **Real error handling**: `try`/`catch`/`throw`, `defer`, and stack tracebacks
-  across modules.
-- **Batteries included**: json, an HTTP client and server, crypto, SQL
-  databases, regexp, time, compression, collections, job queues and channels.
-- **Data science**: N-d arrays, dataframes, stats, linear algebra, clustering,
-  neural nets and SVG plots.
-- **Tooling**: a formatter, a language server with a VS Code extension, a test
-  runner, a static analyzer, a profiler, offline docs (`luascript doc`), and
-  `luascript build` to bundle a script into a single executable.
+```lua
+local json = require("json")
+local dataframe = require("dataframe")
 
-All of it is covered in the
-[documentation](https://hilthontt.github.io/LuaScript/docs/). For internals,
-see [DESIGN.md](DESIGN.md) and the
-[architecture guide](https://hilthontt.github.io/LuaScript/docs/architecture/).
+local rows = json.decode('[{"city": "Oslo", "pop": 709000}, {"city": "Bergen", "pop": 286000}]')
+print(dataframe.from_rows(rows):sort("pop"))
+```
+
+```text
+city    pop   
+------  ------
+Bergen  286000
+Oslo    709000
+```
+
+## Features
+
+| | |
+| --- | --- |
+| [**Lua 5.4 core**](https://hilthontt.github.io/LuaScript/docs/basics/) | Metatables, coroutines, closures, `goto`, integers and floats, `<const>` and `<close>`, Lua patterns |
+| [**Gradual types**](https://hilthontt.github.io/LuaScript/docs/types/) | Unions, optionals, literal types, [generics and interfaces](https://hilthontt.github.io/LuaScript/docs/generics/), narrowing, and a typed standard library |
+| [**Structs**](https://hilthontt.github.io/LuaScript/docs/structs/), [**enums**](https://hilthontt.github.io/LuaScript/docs/enums/) and [**`match`**](https://hilthontt.github.io/LuaScript/docs/match/) | Enum variants can carry values, and `match` checks that every case is handled |
+| [**Modern syntax**](https://hilthontt.github.io/LuaScript/docs/modern-syntax/) | `?.`, `??`, `\|>`, destructuring, spread, `continue`, if-expressions, default parameters, string interpolation |
+| [**Error handling**](https://hilthontt.github.io/LuaScript/docs/errors/) | `try` / `catch` / `throw`, `defer`, and tracebacks across modules |
+| [**Native modules**](https://hilthontt.github.io/LuaScript/docs/native-modules/) | JSON, HTTP client and server, SQL databases, crypto, regexp, compression, [job queues and channels](https://hilthontt.github.io/LuaScript/docs/concurrency/) |
+| [**Data science**](https://hilthontt.github.io/LuaScript/docs/data-science/) | N-d arrays, dataframes, statistics, linear algebra, clustering, neural networks, SVG plots |
+
+## Command line
+
+| Command | What it does |
+| --- | --- |
+| `luascript` | Start the REPL |
+| `luascript app.lsc` | Run a script; add `-watch` to re-run it on every save |
+| `luascript build -o app app.lsc` | Bundle a script and the interpreter into one executable |
+| `luascript test` | Run every `*_test.lsc` file |
+| `luascript fmt -w app.lsc` | Format a file in place |
+| `luascript analyze app.lsc` | Report likely problems and overly complex functions |
+| `luascript profile app.lsc` | Record a CPU or heap profile |
+| `luascript doc string.format` | Read the reference offline |
+| `luascript pkg add <host/path[@ref]>` | Fetch a dependency and record it in `luascript.json` |
+| `luascript lsp` | Run the language server used by the [VS Code extension](editors/vscode/README.md) |
+
+Each command is described in the [CLI guide](https://hilthontt.github.io/LuaScript/docs/cli/).
+
+## Learn more
+
+- [Quick start](https://hilthontt.github.io/LuaScript/docs/quick-start/): from install to a first typed program
+- [Examples](examples/README.md): more than 60 runnable programs, ordered as a tutorial
+- [Architecture guide](https://hilthontt.github.io/LuaScript/docs/architecture/) and [DESIGN.md](DESIGN.md): how the compiler and VM work
+- [Changelog](CHANGELOG.md): what changed in each release
 
 ## Contributing
 
