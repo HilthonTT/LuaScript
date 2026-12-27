@@ -36,6 +36,11 @@ func (lt *localTable) closeScope() {
 	lt.scopes = lt.scopes[:len(lt.scopes)-1]
 }
 
+// innermost returns the bindings of the current scope, in declaration order.
+func (lt *localTable) innermost() []localBinding {
+	return lt.scopes[len(lt.scopes)-1].bindings
+}
+
 func (lt *localTable) define(name string) int {
 	slot := lt.nextSlot
 	lt.nextSlot++

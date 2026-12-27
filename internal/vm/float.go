@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ func parseNumber(s string) (int64, float64, bool, bool) {
 		if !strings.Contains(lower, "p") {
 			s += "p0"
 		}
-		if f, err := strconv.ParseFloat(s, 64); err == nil {
+		if f, err := strconv.ParseFloat(s, 64); err == nil || errors.Is(err, strconv.ErrRange) {
 			return 0, f, false, true
 		}
 		return 0, 0, false, false
@@ -62,44 +63,51 @@ func parseNumber(s string) (int64, float64, bool, bool) {
 	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
 		return i, 0, true, true
 	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
+	// Out of range means ±inf, as it does for a literal in source code.
+	if f, err := strconv.ParseFloat(s, 64); err == nil || errors.Is(err, strconv.ErrRange) {
 		return 0, f, false, true
 	}
 	return 0, 0, false, false
+}
+
+// parseIntBase parses an optionally signed integer in base 2..36, wrapping
+// around modulo 2^64 like tonumber(s, base) does in Lua.
+func parseIntBase(s string, base int64) (int64, bool) {
+	digits := strings.TrimLeft(s, "+-")
+	if digits == "" || len(s)-len(digits) > 1 {
+		return 0, false
+	}
+	var n int64
+	for _, c := range []byte(digits) {
+		var d int64
+		switch {
+		case c >= '0' && c <= '9':
+			d = int64(c - '0')
+		case c|0x20 >= 'a' && c|0x20 <= 'z':
+			d = int64(c|0x20-'a') + 10
+		default:
+			return 0, false
+		}
+		if d >= base {
+			return 0, false
+		}
+		n = n*base + d
+	}
+	if s[0] == '-' {
+		n = -n
+	}
+	return n, true
 }
 
 // parseHexInt parses a lower-cased, optionally signed "0x..." integer. Like
 // Lua (and the lexer), it wraps around modulo 2^64 instead of overflowing,
 // so "0xffffffffffffffff" is -1.
 func parseHexInt(s string) (int64, bool) {
-	neg := false
-	switch s[0] {
-	case '-':
-		neg = true
-		s = s[1:]
-	case '+':
-		s = s[1:]
-	}
-	digits := s[2:]
-	if digits == "" {
+	sign, digits, _ := strings.Cut(s, "0x")
+	if digits != "" && digits[0] < '0' { // a second sign: "0x-1"
 		return 0, false
 	}
-	var n uint64
-	for i := 0; i < len(digits); i++ {
-		c := digits[i]
-		switch {
-		case c >= '0' && c <= '9':
-			n = n<<4 | uint64(c-'0')
-		case c >= 'a' && c <= 'f':
-			n = n<<4 | uint64(c-'a'+10)
-		default:
-			return 0, false
-		}
-	}
-	if neg {
-		n = -n
-	}
-	return int64(n), true
+	return parseIntBase(sign+digits, 16)
 }
 
 func floatArith(a, b float64, op string) Value {
@@ -118,4 +126,13 @@ func floatArith(a, b float64, op string) Value {
 		return m
 	}
 	panic("internal: floatArith op " + op)
+}
+
+// log10 is math.Log10, exact for powers of ten as in C.
+func log10(x float64) float64 {
+	l := math.Log10(x)
+	if r := math.Round(l); math.Pow10(int(r)) == x {
+		return r
+	}
+	return l
 }

@@ -2,15 +2,16 @@ package lexer
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/token"
 )
 
 type Lexer struct {
-	input        []rune
+	input        string
 	position     int
 	readPosition int
-	ch           rune
+	ch           byte
 	line         int
 	column       int
 	tokenCol     int
@@ -20,14 +21,14 @@ type Lexer struct {
 }
 
 func New(input string) *Lexer {
-	runes := []rune(input)
-	if len(runes) > 0 && runes[0] == 0xFEFF {
-		runes = runes[1:]
-	}
-	l := &Lexer{
-		input: runes,
-		line:  1,
-	}
+	return NewAt(strings.TrimPrefix(input, byteOrderMark), 1)
+}
+
+const byteOrderMark = "\xEF\xBB\xBF"
+
+// NewAt lexes a fragment of a larger source that starts on the given line.
+func NewAt(input string, line int) *Lexer {
+	l := &Lexer{input: input, line: line}
 	l.readChar()
 	return l
 }
@@ -222,15 +223,18 @@ func (l *Lexer) nextToken() token.Token {
 		return token.Token{Type: token.EOF, Literal: "", Line: line, Column: l.tokenCol}
 	default:
 		if isLetter(l.ch) {
-			lit := string(l.readIdentifier())
+			lit := l.readIdentifier()
 			typ := token.LookupIdent(lit)
 			return token.Token{Type: typ, Literal: lit, Line: line, Column: l.tokenCol}
 		}
 		if isDigit(l.ch) {
 			return l.readNumberToken(line)
 		}
-		tok := token.Token{Type: token.Illegal, Literal: string(l.ch), Line: line, Column: l.tokenCol}
-		l.readChar()
+		r, size := utf8.DecodeRuneInString(l.input[l.position:])
+		tok := token.Token{Type: token.Illegal, Literal: string(r), Line: line, Column: l.tokenCol}
+		for range size {
+			l.readChar()
+		}
 		return tok
 	}
 }
@@ -261,7 +265,7 @@ func (l *Lexer) readNumberToken(line int) token.Token {
 				l.readChar()
 			}
 		}
-		lit := string(l.input[start:l.position])
+		lit := l.input[start:l.position]
 		if isFloat {
 			return token.Token{Type: token.Float, Literal: lit, Line: line, Column: l.tokenCol}
 		}
@@ -273,21 +277,21 @@ func (l *Lexer) readNumberToken(line int) token.Token {
 		l.readChar()
 	}
 
-	if l.ch == '.' && isDigit(l.peekChar()) {
+	if l.ch == '.' && l.peekChar() != '.' { // "1..2" is a concatenation
 		l.readChar()
 		for isDigit(l.ch) {
 			l.readChar()
 		}
 		l.readExponent()
-		return token.Token{Type: token.Float, Literal: string(l.input[start:l.position]), Line: line, Column: l.tokenCol}
+		return token.Token{Type: token.Float, Literal: l.input[start:l.position], Line: line, Column: l.tokenCol}
 	}
 
 	if l.ch == 'e' || l.ch == 'E' {
 		l.readExponent()
-		return token.Token{Type: token.Float, Literal: string(l.input[start:l.position]), Line: line, Column: l.tokenCol}
+		return token.Token{Type: token.Float, Literal: l.input[start:l.position], Line: line, Column: l.tokenCol}
 	}
 
-	return token.Token{Type: token.Int, Literal: string(l.input[start:l.position]), Line: line, Column: l.tokenCol}
+	return token.Token{Type: token.Int, Literal: l.input[start:l.position], Line: line, Column: l.tokenCol}
 }
 
 func (l *Lexer) readDotFloat(line int) token.Token {
@@ -297,7 +301,7 @@ func (l *Lexer) readDotFloat(line int) token.Token {
 		l.readChar()
 	}
 	l.readExponent()
-	return token.Token{Type: token.Float, Literal: string(l.input[start:l.position]), Line: line, Column: l.tokenCol}
+	return token.Token{Type: token.Float, Literal: l.input[start:l.position], Line: line, Column: l.tokenCol}
 }
 
 func (l *Lexer) readExponent() {
@@ -330,7 +334,7 @@ func (l *Lexer) absorbComment(line int) (errTok token.Token, ok bool) {
 		for l.ch != '\n' && !l.atEOF() {
 			l.readChar()
 		}
-		word := strings.TrimSpace(string(l.input[start:l.position]))
+		word := strings.TrimSpace(l.input[start:l.position])
 		switch word {
 		case "strict", "nonstrict", "nocheck":
 			l.ModeDirective = word
@@ -410,7 +414,7 @@ func (l *Lexer) readLongString(level int) (lit string, terminated bool) {
 			b.WriteByte('\n')
 			continue
 		}
-		b.WriteRune(l.ch)
+		b.WriteByte(l.ch)
 		l.readChar()
 	}
 }
@@ -426,7 +430,7 @@ func (l *Lexer) skipNewline() {
 	l.line++
 }
 
-func (l *Lexer) readIdentifier() []rune {
+func (l *Lexer) readIdentifier() string {
 	position := l.position
 	for isLetter(l.ch) || isDigit(l.ch) {
 		l.readChar()
@@ -434,7 +438,7 @@ func (l *Lexer) readIdentifier() []rune {
 	return l.input[position:l.position]
 }
 
-func (l *Lexer) readString(ch rune) (lit, raw string, terminated bool) {
+func (l *Lexer) readString(ch byte) (lit, raw string, terminated bool) {
 	l.readChar()
 	bodyStart := l.position
 
@@ -454,10 +458,10 @@ func (l *Lexer) readString(ch rune) (lit, raw string, terminated bool) {
 		if l.ch == '\n' {
 			l.line++
 		}
-		b.WriteRune(l.ch)
+		b.WriteByte(l.ch)
 		l.readChar()
 	}
-	raw = string(l.input[bodyStart:l.position])
+	raw = l.input[bodyStart:l.position]
 
 	l.readChar()
 
@@ -473,7 +477,7 @@ func Unescape(body string) string {
 			l.readEscape(&b)
 			continue
 		}
-		b.WriteRune(l.ch)
+		b.WriteByte(l.ch)
 		l.readChar()
 	}
 	return b.String()
@@ -515,11 +519,7 @@ func (l *Lexer) readEscape(b *strings.Builder) {
 		b.WriteByte('`')
 		l.readChar()
 	case '\n', '\r':
-		first := l.ch
-		l.readChar()
-		if (first == '\r' && l.ch == '\n') || (first == '\n' && l.ch == '\r') {
-			l.readChar()
-		}
+		l.skipNewline()
 		b.WriteByte('\n')
 	case 'x':
 		l.readChar()
@@ -531,22 +531,20 @@ func (l *Lexer) readEscape(b *strings.Builder) {
 		b.WriteByte(byte(v))
 	case 'z':
 		l.readChar()
-		for l.ch == ' ' || l.ch == '\t' || l.ch == '\n' || l.ch == '\r' {
-			l.readChar()
-		}
+		l.skipWhitespace()
 	case 'u':
 		l.readChar()
 		if l.ch == '{' {
 			l.readChar()
-			var r rune
+			var r uint32
 			for isHexDigit(l.ch) {
-				r = r*16 + rune(hexVal(l.ch))
+				r = r*16 + uint32(hexVal(l.ch))
 				l.readChar()
 			}
 			if l.ch == '}' {
 				l.readChar()
 			}
-			b.WriteRune(r)
+			writeUTF8(b, r)
 		}
 	default:
 		if isDigit(l.ch) {
@@ -558,14 +556,34 @@ func (l *Lexer) readEscape(b *strings.Builder) {
 			b.WriteByte(byte(v))
 		} else {
 			b.WriteByte('\\')
-			b.WriteRune(l.ch)
+			b.WriteByte(l.ch)
 			l.readChar()
 		}
 	}
 }
 
+// writeUTF8 encodes r the way Lua does: any value below 2^31, including the
+// surrogates and the ones beyond U+10FFFF that Unicode excludes.
+func writeUTF8(b *strings.Builder, r uint32) {
+	if r < 0x80 {
+		b.WriteByte(byte(r))
+		return
+	}
+	var buf [6]byte
+	i := len(buf)
+	lead := uint32(0x3f) // largest value that still fits the lead byte
+	for ; r > lead && i > 1; lead >>= 1 {
+		i--
+		buf[i] = byte(0x80 | r&0x3f)
+		r >>= 6
+	}
+	i--
+	buf[i] = byte(^lead<<1 | r)
+	b.Write(buf[i:])
+}
+
 func (l *Lexer) skipWhitespace() {
-	for l.ch == ' ' || l.ch == '\t' || l.ch == '\r' || l.ch == '\n' {
+	for l.ch == ' ' || l.ch >= '\t' && l.ch <= '\r' { // \t \n \v \f \r
 		if l.ch == '\n' {
 			l.line++
 		}
@@ -590,19 +608,20 @@ func (l *Lexer) sliceFrom(start int) string {
 	if start > end {
 		return ""
 	}
-	return string(l.input[start:end])
+	return l.input[start:end]
 }
 
 func (l *Lexer) readChar() {
 	if l.ch == '\n' {
 		l.column = 0
 	}
-	l.column++
-
 	if l.readPosition >= len(l.input) {
 		l.ch = 0
 	} else {
 		l.ch = l.input[l.readPosition]
+	}
+	if l.ch&0xC0 != 0x80 { // columns count characters, not bytes
+		l.column++
 	}
 	l.position = l.readPosition
 	l.readPosition++
@@ -612,7 +631,7 @@ func (l *Lexer) readChar() {
 // EOF and on a NUL byte in the source, so it cannot tell the two apart.
 func (l *Lexer) atEOF() bool { return l.position >= len(l.input) }
 
-func (l *Lexer) peekChar() rune {
+func (l *Lexer) peekChar() byte {
 	if l.readPosition >= len(l.input) {
 		return 0
 	}
@@ -620,19 +639,19 @@ func (l *Lexer) peekChar() rune {
 	return l.input[l.readPosition]
 }
 
-func isDigit(ch rune) bool {
+func isDigit(ch byte) bool {
 	return '0' <= ch && ch <= '9'
 }
 
-func isLetter(ch rune) bool {
+func isLetter(ch byte) bool {
 	return ('a' <= ch && ch <= 'z') || ('A' <= ch && ch <= 'Z') || ch == '_'
 }
 
-func isHexDigit(ch rune) bool {
+func isHexDigit(ch byte) bool {
 	return isDigit(ch) || ('a' <= ch && ch <= 'f') || ('A' <= ch && ch <= 'F')
 }
 
-func hexVal(ch rune) int {
+func hexVal(ch byte) int {
 	switch {
 	case ch >= '0' && ch <= '9':
 		return int(ch - '0')

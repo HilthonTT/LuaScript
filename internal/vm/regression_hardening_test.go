@@ -122,7 +122,8 @@ func TestNestedCoroutineResumeBounded(t *testing.T) {
 
 // A __close that yields while a dead coroutine's error unwinds used to park
 // the goroutine; coroutine.close then re-panicked its close signal out of a
-// deferred recover and crashed the process.
+// deferred recover and crashed the process. The yield fails instead, and as in
+// Lua 5.4 an error raised by __close replaces the one being propagated.
 func TestYieldInCloseDuringErrorUnwind(t *testing.T) {
 	v := runBounded(t, `--!nocheck
 		local co = coroutine.create(function()
@@ -141,11 +142,11 @@ func TestYieldInCloseDuringErrorUnwind(t *testing.T) {
 		st2 = coroutine.status(co2)
 	`)
 	assertGlobalEqual(t, v, "ok1", false)
-	assertGlobalEqual(t, v, "e1", "e")
+	assertGlobalContains(t, v, "e1", "attempt to yield across a C-call boundary")
 	assertGlobalEqual(t, v, "st", "dead")
 	assertGlobalEqual(t, v, "ok2", false)
-	assertGlobalEqual(t, v, "e2", "e")
-	assertGlobalEqual(t, v, "ok3", true)
+	assertGlobalContains(t, v, "e2", "attempt to yield across a C-call boundary")
+	assertGlobalEqual(t, v, "ok3", false)
 	assertGlobalEqual(t, v, "st2", "dead")
 }
 

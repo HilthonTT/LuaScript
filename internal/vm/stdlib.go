@@ -2,7 +2,6 @@ package vm
 
 import (
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/gctune"
@@ -137,11 +136,10 @@ func builtinTonumber(_ *VM, args []Value) []Value {
 		if !ok {
 			panic(Errorf("bad argument #1 to 'tonumber' (string expected, got %s)", TypeName(args[0])))
 		}
-		n, err := strconv.ParseInt(strings.TrimSpace(s), int(base), 64)
-		if err != nil {
-			return []Value{nil}
+		if n, ok := parseIntBase(strings.TrimSpace(s), base); ok {
+			return []Value{n}
 		}
-		return []Value{n}
+		return []Value{nil}
 	}
 	i, f, isInt, ok := ToNumber(args[0])
 	if !ok {
@@ -208,14 +206,10 @@ func builtinSizeof(_ *VM, args []Value) []Value {
 	}
 }
 
-func ipairsIter(_ *VM, args []Value) []Value {
-	t, ok := args[0].(*Table)
-	if !ok {
-		return []Value{nil}
-	}
+func ipairsIter(v *VM, args []Value) []Value {
 	i, _ := ToInteger(args[1])
 	i++
-	val := t.Get(i)
+	val := v.indexMM(args[0], i)
 	if val == nil {
 		return []Value{nil}
 	}
@@ -327,10 +321,7 @@ func (v *VM) SafeCallTrace(fn Value, args []Value) (rs []Value, errVal Value, st
 }
 
 func safeCall(v *VM, fn Value, args []Value, wantTrace bool) (rs []Value, errVal Value, stack []TracebackEntry, failed bool) {
-	frameDepth := len(v.frames)
-	stackTop := len(v.Stack)
-	markDepth := len(v.callMarks)
-
+	m := v.mark()
 	defer func() {
 		if r := recover(); r != nil {
 			if isCloseSignal(r) {
@@ -338,20 +329,9 @@ func safeCall(v *VM, fn Value, args []Value, wantTrace bool) (rs []Value, errVal
 			}
 			errVal = v.errorValue(r)
 			if wantTrace {
-				stack = v.tracebackFrom(frameDepth)
+				stack = v.tracebackFrom(m.frames)
 			}
-			for i := len(v.frames) - 1; i >= frameDepth; i-- {
-				if len(v.frames[i].tbc) > 0 {
-					v.closeAllTBCSafely(v.frames[i], errVal)
-				}
-				if len(v.frames[i].Deferred) > 0 {
-					v.runDeferredSafely(v.frames[i])
-				}
-			}
-			v.closeUpvaluesAbove(stackTop)
-			v.frames = v.frames[:frameDepth]
-			v.Stack = v.Stack[:stackTop]
-			v.callMarks = v.callMarks[:markDepth]
+			errVal = v.unwindTo(m, errVal)
 			failed = true
 		}
 	}()

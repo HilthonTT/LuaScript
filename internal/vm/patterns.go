@@ -102,10 +102,7 @@ func (g *GMatchIter) Next() []Value {
 	return nil
 }
 
-func PatternGSub(
-	s, pat string, repl Value, maxN int,
-	callFn func(fn Value, args []Value) []Value,
-) (string, int) {
+func (v *VM) patternGSub(s, pat string, repl Value, maxN int) (string, int) {
 	if maxN < 0 {
 		maxN = 1<<31 - 1
 	}
@@ -133,7 +130,7 @@ func PatternGSub(
 		if end >= 0 && end != lastMatch {
 			caps := ms.collectCaptures(srcPos, end)
 			matchStr := s[srcPos:end]
-			applyReplacement(&b, matchStr, caps, repl, callFn)
+			v.applyReplacement(&b, matchStr, caps, repl)
 			count++
 			lastMatch = end
 		}
@@ -155,10 +152,7 @@ func PatternGSub(
 	return b.String(), count
 }
 
-func applyReplacement(
-	b *strings.Builder, matchStr string, caps []Value,
-	repl Value, callFn func(fn Value, args []Value) []Value,
-) {
+func (v *VM) applyReplacement(b *strings.Builder, matchStr string, caps []Value, repl Value) {
 	switch r := repl.(type) {
 	case string:
 		for i := 0; i < len(r); i++ {
@@ -198,18 +192,13 @@ func applyReplacement(
 		} else {
 			key = matchStr
 		}
-		writeSubstValue(b, matchStr, r.Get(key))
+		writeSubstValue(b, matchStr, v.indexMM(r, key))
 	default:
 		args := caps
 		if len(args) == 0 {
 			args = []Value{matchStr}
 		}
-		results := callFn(repl, args)
-		var v Value
-		if len(results) > 0 {
-			v = results[0]
-		}
-		writeSubstValue(b, matchStr, v)
+		writeSubstValue(b, matchStr, v.callMM(repl, args...))
 	}
 }
 
@@ -419,6 +408,8 @@ func matchClass(c, cls byte) bool {
 	case 'x':
 		res = (c >= '0' && c <= '9') ||
 			(c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+	case 'z': // deprecated in favour of '\0', but still accepted by Lua 5.4
+		res = c == 0
 	default:
 		return c == cls
 	}
@@ -498,7 +489,7 @@ func (ms *matchState) matchMin(sIdx, pIdx, pAfter int) int {
 
 func (ms *matchState) startCapture(sIdx, pIdx, capLen int) int {
 	if len(ms.captures) >= patternMaxCaptures {
-		return -1
+		panic(Errorf("too many captures"))
 	}
 	ms.captures = append(ms.captures, patternCapture{start: sIdx, len: capLen})
 	r := ms.match(sIdx, pIdx)

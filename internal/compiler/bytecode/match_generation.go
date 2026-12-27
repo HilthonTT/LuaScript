@@ -197,7 +197,7 @@ func matchIndex(tok token.Token, i int64) *ast.IndexExpression {
 func callGlobal(tok token.Token, fn string, arg ast.Expression) *ast.CallExpression {
 	return &ast.CallExpression{
 		BaseNode: ast.BaseNode{Token: tok},
-		Func:     &ast.Identifier{BaseNode: ast.BaseNode{Token: tok}, Name: fn},
+		Func:     &ast.Identifier{BaseNode: ast.BaseNode{Token: tok}, Name: fn, Global: true},
 		Args:     []ast.Expression{arg},
 	}
 }

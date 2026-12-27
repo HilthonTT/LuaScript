@@ -7,9 +7,36 @@ import (
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
 )
 
-func (g *Generator) compileStatements(stmts []ast.Statement) {
-	for _, s := range stmts {
-		g.compileStatement(g.current.is, s)
+// compileBody compiles a block's statements in the current scope.
+func (g *Generator) compileBody(is *InstructionSet, block *ast.Block) {
+	if block == nil {
+		return
+	}
+	g.compileStatements(is, block.Statements, block.Return == nil)
+	if block.Return != nil {
+		g.compileReturn(is, block.Return)
+	}
+}
+
+// compileStatements compiles stmts; last says that nothing follows them in
+// their block. A label followed only by void statements ends the block, and
+// may then be reached past local declarations, whose scope ends there too.
+func (g *Generator) compileStatements(is *InstructionSet, stmts []ast.Statement, last bool) {
+	end := len(stmts)
+	if last {
+		for end > 0 {
+			if _, isLabel := stmts[end-1].(*ast.LabelStatement); !isLabel {
+				break
+			}
+			end--
+		}
+	}
+	for i, s := range stmts {
+		if label, ok := s.(*ast.LabelStatement); ok {
+			g.compileLabel(label, i >= end)
+			continue
+		}
+		g.compileStatement(is, s)
 	}
 }
 
@@ -18,12 +45,7 @@ func (g *Generator) compileBlock(is *InstructionSet, block *ast.Block) {
 		return
 	}
 	g.openScope()
-	for _, s := range block.Statements {
-		g.compileStatement(is, s)
-	}
-	if block.Return != nil {
-		g.compileReturn(is, block.Return)
-	}
+	g.compileBody(is, block)
 	g.closeScope(is, block.Line())
 }
 
@@ -34,12 +56,7 @@ func (g *Generator) compileScopedBlock(is *InstructionSet, block *ast.Block, lin
 	}
 	protosBefore := len(is.Protos)
 	g.openScope()
-	for _, s := range block.Statements {
-		g.compileStatement(is, s)
-	}
-	if block.Return != nil {
-		g.compileReturn(is, block.Return)
-	}
+	g.compileBody(is, block)
 	declared := g.current.locals.nextSlot > base
 	g.closeScope(is, line)
 	captured = declared && len(is.Protos) > protosBefore
@@ -86,7 +103,7 @@ func (g *Generator) compileStatement(is *InstructionSet, stmt ast.Statement) {
 	case *ast.GotoStatement:
 		g.compileGoto(is, s)
 	case *ast.LabelStatement:
-		g.compileLabel(is, s)
+		g.compileLabel(s, false)
 	case *ast.EnumStatement:
 		g.compileEnumStatement(is, s)
 	case *ast.StructStatement:

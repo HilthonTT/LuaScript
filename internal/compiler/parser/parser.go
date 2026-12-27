@@ -122,6 +122,7 @@ func (p *Parser) parseBlock() *ast.Block {
 		return block
 	}
 	defer p.leaveDepth()
+	defer func() { block.End = p.curToken.Line }()
 	for !p.endOfBlock() {
 		if p.curTokenIs(token.Return) {
 			block.Return = p.parseReturnStatement()

@@ -54,23 +54,10 @@ func (v *VM) dispatchToHandler(entryDepth int, r any) bool {
 	h := f.handlers[len(f.handlers)-1]
 	f.handlers = f.handlers[:len(f.handlers)-1]
 
-	caught := v.errorValue(r)
-
-	for i := len(v.frames) - 1; i >= entryDepth; i-- {
-		if len(v.frames[i].tbc) > 0 {
-			v.closeAllTBCSafely(v.frames[i], caught)
-		}
-		if len(v.frames[i].Deferred) > 0 {
-			v.runDeferredSafely(v.frames[i])
-		}
-	}
-	if len(f.tbc) > h.tbcTop {
-		v.closeTBCSafely(f, len(f.tbc)-h.tbcTop, caught)
-	}
+	caught := v.unwindTo(vmMark{entryDepth, len(v.Stack), h.markDepth}, v.errorValue(r))
+	caught = v.closeTBCOnError(f, h.tbcTop, caught)
 	v.closeUpvaluesAbove(h.stackTop)
-	v.frames = v.frames[:entryDepth]
 	v.Stack = v.Stack[:h.stackTop]
-	v.callMarks = v.callMarks[:h.markDepth]
 
 	f.IP = h.catchIP
 	v.push(caught)
@@ -132,13 +119,18 @@ func (v *VM) dispatch(f *CallFrame, ins *bytecode.Instruction) {
 	case bytecode.GetGlobal:
 		if ins.CacheGen() == v.Globals.gen {
 			v.push(ins.CacheVal())
+		} else if val := v.Globals.Get(ins.StrA); val == nil && v.Globals.metatable != nil {
+			v.push(v.indexMM(v.Globals, ins.StrA))
 		} else {
-			val := v.Globals.Get(ins.StrA)
 			ins.SetCache(v.Globals.gen, val)
 			v.push(val)
 		}
 	case bytecode.SetGlobal:
-		v.Globals.Set(ins.StrA, v.pop())
+		if v.Globals.metatable == nil {
+			v.Globals.Set(ins.StrA, v.pop())
+		} else {
+			v.newIndexMM(v.Globals, ins.StrA, v.pop())
+		}
 
 	case bytecode.NewTable:
 		v.push(NewTable(int(ins.A), int(ins.B)))

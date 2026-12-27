@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
@@ -10,6 +11,7 @@ func (g *Generator) compileDefer(is *InstructionSet, s *ast.DeferStatement) {
 	at := s.BaseNode
 	wrapper := &ast.FunctionExpression{
 		BaseNode: at,
+		IsVararg: is.IsVararg, // so that `defer f(...)` sees the function's varargs
 		Body: &ast.Block{
 			BaseNode:   at,
 			Statements: []ast.Statement{&ast.ExpressionStatement{BaseNode: at, Expression: s.Call}},
@@ -29,7 +31,8 @@ func (g *Generator) compileTryCatch(is *InstructionSet, s *ast.TryCatchStatement
 	g.current.tryDepth++
 	g.nextTryRegion++
 	g.current.tryRegions = append(g.current.tryRegions, g.nextTryRegion)
-	bodyBase, bodyCaptured := g.compileScopedBlock(is, s.Try, s.Line())
+	bodyBase, bodyProtos := g.current.locals.nextSlot, len(is.Protos)
+	g.compileScopedBlock(is, s.Try, s.Line())
 	g.current.tryRegions = g.current.tryRegions[:len(g.current.tryRegions)-1]
 	g.current.tryDepth--
 
@@ -38,7 +41,9 @@ func (g *Generator) compileTryCatch(is *InstructionSet, s *ast.TryCatchStatement
 	g.current.recordPending(j)
 
 	catchAnchor.line = is.count
-	if bodyCaptured {
+	// An error can leave the body from inside a nested block, before that
+	// block closed its own captured locals.
+	if len(is.Protos) > bodyProtos {
 		is.define(CloseUpvalues, s.Line(), bodyBase)
 	}
 	catchBase := g.current.locals.nextSlot
@@ -65,16 +70,20 @@ func (g *Generator) compileThrow(is *InstructionSet, s *ast.ThrowStatement) {
 	is.define(Throw, s.Line())
 }
 
-func (g *Generator) compileLabel(_ *InstructionSet, s *ast.LabelStatement) {
+func (g *Generator) compileLabel(s *ast.LabelStatement, endsBlock bool) {
 	pos := g.current.is.count
 	lbl := labelInfo{
 		line:       pos,
+		source:     s.Line(),
 		tryRegions: slices.Clone(g.current.tryRegions),
 		slot:       g.current.locals.nextSlot,
 		tbcDepth:   g.current.tbcDepth,
 		protos:     len(g.current.is.Protos),
 	}
 	depth := len(g.current.labelScopes) - 1
+	if prev, ok := g.findLabel(s.Name); ok {
+		g.errs = append(g.errs, fmt.Errorf("line %d: label '%s' already defined on line %d", s.Line(), s.Name, prev.source))
+	}
 	g.current.labelScopes[depth][s.Name] = lbl
 	keep := g.current.pendingGotos[:0]
 	for _, p := range g.current.pendingGotos {
@@ -82,6 +91,9 @@ func (g *Generator) compileLabel(_ *InstructionSet, s *ast.LabelStatement) {
 		// already closed) can see the label.
 		if p.label == s.Name && p.depth == depth {
 			g.checkGotoTryRegions(p.label, p.line, p.tryRegions, g.current.tryRegions)
+			if !endsBlock {
+				g.checkGotoLocals(p)
+			}
 			patchForwardGoto(p, lbl)
 			p.anchor.line = pos
 			continue

@@ -19,6 +19,7 @@ func (t *Table) Metatable() *Table {
 
 func (t *Table) SetMetatable(mt *Table) {
 	t.metatable = mt
+	t.gen++ // global lookups cached before the metatable no longer hold
 }
 
 func NewTable(arrHint, hashHint int) *Table {
@@ -173,6 +174,10 @@ func normalizeKey(v Value) Value {
 	return v
 }
 
+// Next returns the entry after key in iteration order. Clearing entries while
+// traversing is allowed, so a removed key must still find its place: a hash key
+// keeps its position until the next insertion, and an integer key beyond the
+// array was trimmed from its end, which makes the hash part come next.
 func (t *Table) Next(key Value) (Value, Value) {
 	if key == nil {
 		for i, v := range t.array {
@@ -183,7 +188,8 @@ func (t *Table) Next(key Value) (Value, Value) {
 		return t.firstHash()
 	}
 
-	if idx, ok := arrayIndex(key); ok && idx >= 1 && idx <= int64(len(t.array)) {
+	idx, isInt := arrayIndex(key)
+	if isInt && idx >= 1 && idx <= int64(len(t.array)) {
 		for i := int(idx); i < len(t.array); i++ {
 			if t.array[i] != nil {
 				return int64(i + 1), t.array[i]
@@ -192,15 +198,18 @@ func (t *Table) Next(key Value) (Value, Value) {
 		return t.firstHash()
 	}
 
-	nk := normalizeKey(key)
-	if idx, ok := t.keyPos[nk]; ok {
-		for i := idx + 1; i < len(t.keys); i++ {
+	if pos, ok := t.keyPos[normalizeKey(key)]; ok {
+		for i := pos + 1; i < len(t.keys); i++ {
 			if k := t.keys[i]; k != nil {
 				return k, t.hash[k]
 			}
 		}
+		return nil, nil
 	}
-	return nil, nil
+	if isInt && idx >= 1 {
+		return t.firstHash()
+	}
+	panic(LuaError("invalid key to 'next'"))
 }
 
 func (t *Table) firstHash() (Value, Value) {

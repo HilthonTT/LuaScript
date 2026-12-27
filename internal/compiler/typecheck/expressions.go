@@ -1,6 +1,10 @@
 package typecheck
 
-import "github.com/hilthontt/luascript/v3/internal/compiler/ast"
+import (
+	"math"
+
+	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
+)
 
 func (c *checker) walkExpressionDiscard(e ast.Expression) {
 	if e == nil {
@@ -27,6 +31,9 @@ func (c *checker) typeOfExpression(e ast.Expression) *Type {
 	case *ast.VarargExpression:
 		return anyT
 	case *ast.Identifier:
+		if n.Global {
+			return c.builtins[n.Name]
+		}
 		if t, ok := c.env.lookup(n.Name); ok {
 			return t
 		}
@@ -97,7 +104,8 @@ func (c *checker) typeOfTableConstructor(t *ast.TableConstructor) *Type {
 
 func (c *checker) typeOfIndex(e *ast.IndexExpression) *Type {
 	base := c.typeOfExpression(e.Object)
-	if e.Optional {
+	inOptionalChain := c.chainLink(e, e.Object, e.Optional)
+	if inOptionalChain {
 		if base.Kind == KindNil {
 			return nilT
 		}
@@ -110,7 +118,7 @@ func (c *checker) typeOfIndex(e *ast.IndexExpression) *Type {
 	if base.Kind == KindFunction && base.Fn != nil && base.Fn.Struct != nil {
 		if name, ok := staticIndexName(e); ok {
 			if t, found := c.implMembers[base.Fn.Struct.Name][name]; found {
-				return c.optionalResult(e, t)
+				return optionalResult(inOptionalChain, t)
 			}
 			c.errf(e.Line(), "missing-field",
 				"struct %q has no static member %q", base.Fn.Struct.Name, name)
@@ -126,24 +134,35 @@ func (c *checker) typeOfIndex(e *ast.IndexExpression) *Type {
 	if name, ok := staticIndexName(e); ok {
 		for _, f := range base.Table.Fields {
 			if f.Key == name {
-				return c.optionalResult(e, f.Type)
+				return optionalResult(inOptionalChain, f.Type)
 			}
 		}
 		if base.Table.Indexer != nil && assignable(stringT, base.Table.Indexer.Key) {
-			return c.optionalResult(e, base.Table.Indexer.Value)
+			return optionalResult(inOptionalChain, base.Table.Indexer.Value)
 		}
 		c.errf(e.Line(), "missing-field",
 			"type %q has no field %q", base.String(), name)
 		return anyT
 	}
 	if base.Table.Indexer != nil {
-		return c.optionalResult(e, base.Table.Indexer.Value)
+		return optionalResult(inOptionalChain, base.Table.Indexer.Value)
 	}
 	return anyT
 }
 
-func (c *checker) optionalResult(e *ast.IndexExpression, t *Type) *Type {
-	if !e.Optional {
+// chainLink reports whether the access chain ending in link, whose object was
+// just checked, has a `?.` in it: a nil there makes the whole chain nil.
+// It remembers the answer for the next link, which keeps long chains linear.
+func (c *checker) chainLink(link, object ast.Expression, optional bool) bool {
+	optional = optional || c.optionalLink == object
+	if optional {
+		c.optionalLink = link
+	}
+	return optional
+}
+
+func optionalResult(optional bool, t *Type) *Type {
+	if !optional {
 		return t
 	}
 	return Optional(t)
@@ -161,6 +180,9 @@ func staticIndexName(e *ast.IndexExpression) (string, bool) {
 
 func (c *checker) typeOfCall(call *ast.CallExpression) *Type {
 	callee := c.typeOfExpression(call.Func)
+	if c.chainLink(call, call.Func, false) {
+		defer func() { c.optionalLink = call }() // the arguments may replace it
+	}
 	fn := callableShape(callee)
 	args := make([]*Type, len(call.Args))
 	for i, a := range call.Args {
@@ -179,7 +201,8 @@ func (c *checker) typeOfCall(call *ast.CallExpression) *Type {
 		c.checkNamedStructCall(call, fn.Struct)
 		return fn.Returns[0]
 	}
-	c.checkCallArgs(call.Line(), fn, args)
+	c.checkCallArgs(call.Line(), fn, args, c.valueCount(call.Args))
+	c.lastCall = callReturns{call, len(fn.Returns)}
 	if t := c.requireModuleType(call); t != nil {
 		return t
 	}
@@ -211,12 +234,14 @@ func callableShape(t *Type) *FunctionShape {
 
 func (c *checker) typeOfMethodCall(call *ast.MethodCallExpression) *Type {
 	recv := c.typeOfExpression(call.Object)
+	inOptionalChain := c.chainLink(call, call.Object, call.Optional)
 	for _, a := range call.Args {
 		c.walkExpressionDiscard(a)
 	}
 	c.invalidateCallRefinements()
 
-	if call.Optional {
+	if inOptionalChain {
+		defer func() { c.optionalLink = call }()
 		if recv.Kind == KindNil {
 			return nilT
 		}
@@ -234,15 +259,39 @@ func (c *checker) typeOfMethodCall(call *ast.MethodCallExpression) *Type {
 		if fn == nil || len(fn.Returns) == 0 {
 			return anyT
 		}
-		if call.Optional {
-			return Optional(fn.Returns[0])
-		}
-		return fn.Returns[0]
+		return optionalResult(inOptionalChain, fn.Returns[0])
 	}
 	return anyT
 }
 
-func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type) {
+// callReturns remembers how many values the call checked last is declared to
+// return.
+type callReturns struct {
+	call    ast.Expression
+	returns int
+}
+
+// valueCount returns the most values that list, whose last expression was just
+// checked, can produce: a trailing `...` or call expands to all of its values.
+func (c *checker) valueCount(list []ast.Expression) int {
+	if len(list) == 0 {
+		return 0
+	}
+	switch last := list[len(list)-1].(type) {
+	case *ast.CallExpression:
+		if c.lastCall.call == ast.Expression(last) && c.lastCall.returns > 0 {
+			return len(list) - 1 + c.lastCall.returns
+		}
+		return math.MaxInt
+	case *ast.MethodCallExpression, *ast.VarargExpression:
+		return math.MaxInt
+	}
+	return len(list)
+}
+
+// checkCallArgs checks args, the types of the argument expressions, which
+// produce up to supplied values.
+func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type, supplied int) {
 	required := 0
 	for i, p := range fn.Params {
 		if !assignable(nilT, p) {
@@ -252,7 +301,7 @@ func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type) {
 
 	switch {
 	case fn.IsVararg:
-		if len(args) < required {
+		if supplied < required {
 			c.errf(line, "arity",
 				"call passes %d args, function expects at least %d",
 				len(args), required)
@@ -272,7 +321,7 @@ func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type) {
 			}
 		}
 	default:
-		if len(args) < required {
+		if supplied < required {
 			c.errf(line, "arity",
 				"call passes %d args, function expects at least %d",
 				len(args), required)

@@ -44,7 +44,7 @@ func New() *VM {
 }
 
 func (v *VM) Run(main *bytecode.InstructionSet) (err error) {
-	defer v.recoverToError(&err)
+	defer v.recoverToError(v.mark(), &err)
 
 	cl := &Closure{Proto: main}
 	v.callClosure(cl, nil, 0)
@@ -52,7 +52,7 @@ func (v *VM) Run(main *bytecode.InstructionSet) (err error) {
 }
 
 func (v *VM) RunMainChunkWithResults(main *bytecode.InstructionSet) (results []Value, err error) {
-	defer v.recoverToError(&err)
+	defer v.recoverToError(v.mark(), &err)
 
 	base := len(v.Stack)
 	cl := &Closure{Proto: main}
@@ -62,10 +62,17 @@ func (v *VM) RunMainChunkWithResults(main *bytecode.InstructionSet) (results []V
 	return results, nil
 }
 
-func (v *VM) recoverToError(err *error) {
+// recoverToError turns an uncaught error into a RuntimeError and unwinds back
+// to m, so the VM stays usable (the REPL runs every chunk on the same one).
+func (v *VM) recoverToError(m vmMark, err *error) {
 	if r := recover(); r != nil {
-		*err = v.toRuntimeError(r)
-		v.closePendingTBC(v.errorValue(r))
+		if isCloseSignal(r) {
+			panic(r)
+		}
+		rt := &RuntimeError{Value: v.errorValue(r), Stack: v.Traceback(0)}
+		rt.Value = v.unwindTo(m, rt.Value)
+		rt.Msg = v.errorMessage(rt.Value)
+		*err = rt
 	}
 }
 

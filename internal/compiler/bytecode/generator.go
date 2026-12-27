@@ -32,7 +32,8 @@ type funcCtx struct {
 }
 
 type labelInfo struct {
-	line       int
+	line       int // instruction the label marks
+	source     int // source line
 	tryRegions []int
 
 	// Scope state at the label, so a goto can close what it leaves behind.
@@ -52,6 +53,7 @@ type pendingGoto struct {
 	slot     int
 	tbcDepth int
 	depth    int // index into labelScopes of the block the goto is in
+	bindings int // locals that block had declared at the goto
 	closeTBC *Instruction
 	closeUpv *Instruction
 }
@@ -114,8 +116,9 @@ func (g *Generator) closeScope(is *InstructionSet, line int) {
 	g.current.labelScopes = g.current.labelScopes[:len(g.current.labelScopes)-1]
 	enclosing := len(g.current.labelScopes) - 1
 	for i := range g.current.pendingGotos {
-		if g.current.pendingGotos[i].depth > enclosing {
-			g.current.pendingGotos[i].depth = enclosing
+		if p := &g.current.pendingGotos[i]; p.depth > enclosing {
+			p.depth = enclosing
+			p.bindings = len(g.current.locals.innermost())
 		}
 	}
 }
@@ -187,7 +190,7 @@ func (g *Generator) InitTopLevelScope(_ *ast.Program) {
 }
 
 func (g *Generator) GenerateInstructions(stmts []ast.Statement) []*InstructionSet {
-	g.compileStatements(stmts)
+	g.compileStatements(g.current.is, stmts, true)
 	g.endInstructions(g.current.is, lastLine(stmts))
 	g.checkPendingGotos(g.current)
 

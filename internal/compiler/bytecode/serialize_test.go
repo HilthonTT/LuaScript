@@ -2,6 +2,8 @@ package bytecode
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -176,5 +178,24 @@ func TestSerializeVersionMismatch(t *testing.T) {
 	raw[len(serialMagic)]++
 	if _, err := DeserializeChunk(bytes.NewReader(raw)); err == nil {
 		t.Fatal("expected a version-mismatch error")
+	}
+}
+
+// The examples exercise the whole instruction set, so an opcode missing from
+// rebuildParams shows up here rather than in a bundled binary.
+func TestSerializeRoundTripExamples(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "..", "examples", "*.lsc"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no examples found: %v", err)
+	}
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			src, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			main := generateFromSource(t, string(src))
+			assertSetsEqual(t, "main", main, roundTrip(t, main))
+		})
 	}
 }

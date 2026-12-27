@@ -11,6 +11,11 @@ func renderDoc(d Doc, width int) string {
 	}
 	stack := []item{{indent: 0, flat: false, doc: d}}
 	col := 0
+	atLineStart := false
+	newline := func(indent int) {
+		b.WriteByte('\n')
+		col, atLineStart = indent, true
+	}
 
 	for len(stack) > 0 {
 		top := stack[len(stack)-1]
@@ -19,26 +24,24 @@ func renderDoc(d Doc, width int) string {
 		switch v := top.doc.(type) {
 		case docNil:
 		case docText:
+			if atLineStart && v.s != "" { // blank lines get no indentation
+				b.WriteString(strings.Repeat(" ", col))
+				atLineStart = false
+			}
 			b.WriteString(v.s)
 			col += len(v.s)
 		case docHardLine:
-			b.WriteByte('\n')
-			writeIndent(&b, top.indent)
-			col = top.indent
+			newline(top.indent)
 		case docLine:
 			if top.flat {
 				b.WriteByte(' ')
 				col++
 			} else {
-				b.WriteByte('\n')
-				writeIndent(&b, top.indent)
-				col = top.indent
+				newline(top.indent)
 			}
 		case docSoftLine:
 			if !top.flat {
-				b.WriteByte('\n')
-				writeIndent(&b, top.indent)
-				col = top.indent
+				newline(top.indent)
 			}
 		case docNest:
 			stack = append(stack, item{indent: top.indent + v.n, flat: top.flat, doc: v.inner})
@@ -96,10 +99,4 @@ func fits(d Doc, indent, budget int) bool {
 		}
 	}
 	return true
-}
-
-func writeIndent(b *strings.Builder, n int) {
-	for range n {
-		b.WriteByte(' ')
-	}
 }

@@ -2,153 +2,156 @@ package typecheck
 
 import "github.com/hilthontt/luascript/v3/internal/compiler/ast"
 
+// mutationScan finds the names a chunk assigns to anywhere, and those that a
+// function assigns to although it does not declare them.
+type mutationScan struct {
+	assigned, upval map[string]bool
+	locals          map[string]bool // of the enclosing function, nil at the top
+}
+
 func (c *checker) scanMutations(b *ast.Block) {
 	c.assignedSomewhere = map[string]bool{}
 	c.upvalMutated = map[string]bool{}
-	scanBlockMutations(b, c.assignedSomewhere, c.upvalMutated, false, nil)
+	mutationScan{c.assignedSomewhere, c.upvalMutated, nil}.block(b)
 }
 
-func scanBlockMutations(b *ast.Block, assigned, upval map[string]bool, insideFn bool, fnLocals map[string]bool) {
+func (m mutationScan) declare(name string) {
+	if m.locals != nil {
+		m.locals[name] = true
+	}
+}
+
+func (m mutationScan) block(b *ast.Block) {
 	if b == nil {
 		return
 	}
 	for _, s := range b.Statements {
-		scanStatementMutations(s, assigned, upval, insideFn, fnLocals)
+		m.statement(s)
+	}
+	if b.Return != nil {
+		m.statement(b.Return)
 	}
 }
 
-func scanStatementMutations(s ast.Statement, assigned, upval map[string]bool, insideFn bool, fnLocals map[string]bool) {
-	recurseExpr := func(e ast.Expression) {
-		scanExprMutations(e, assigned, upval, insideFn, fnLocals)
-	}
+func (m mutationScan) statement(s ast.Statement) {
 	switch n := s.(type) {
 	case *ast.AssignStatement:
 		for _, t := range n.Targets {
-			if name, ok := identName(t); ok {
-				assigned[name] = true
-				if insideFn && !fnLocals[name] {
-					upval[name] = true
-				}
+			name, ok := identName(t)
+			if !ok {
+				m.exprs(t)
+				continue
+			}
+			m.assigned[name] = true
+			if m.locals != nil && !m.locals[name] {
+				m.upval[name] = true
 			}
 		}
-		for _, v := range n.Values {
-			recurseExpr(v)
-		}
+		m.exprs(n.Values...)
 	case *ast.LocalStatement:
 		for _, name := range n.Names {
-			if insideFn {
-				fnLocals[name.Name] = true
-			}
+			m.declare(name.Name)
 		}
-		for _, v := range n.Values {
-			recurseExpr(v)
+		m.exprs(n.Values...)
+	case *ast.LocalDestructureStatement:
+		m.exprs(n.Value)
+		for _, b := range n.Binds {
+			m.exprs(b.Default)
+			m.declare(b.Bind)
 		}
 	case *ast.LocalFunctionStatement:
-		if insideFn {
-			fnLocals[n.Name] = true
-		}
-		scanFnMutations(n.Func, assigned, upval)
+		m.declare(n.Name)
+		m.function(n.Func)
 	case *ast.FunctionDeclaration:
-		scanFnMutations(n.Func, assigned, upval)
+		m.function(n.Func)
+	case *ast.ImplStatement:
+		for _, member := range n.Members {
+			m.function(member.Func)
+		}
 	case *ast.ExpressionStatement:
-		recurseExpr(n.Expression)
+		m.exprs(n.Expression)
 	case *ast.ReturnStatement:
-		for _, v := range n.Values {
-			recurseExpr(v)
-		}
+		m.exprs(n.Values...)
 	case *ast.DoStatement:
-		scanBlockMutations(n.Body, assigned, upval, insideFn, fnLocals)
+		m.block(n.Body)
 	case *ast.WhileStatement:
-		recurseExpr(n.Condition)
-		scanBlockMutations(n.Body, assigned, upval, insideFn, fnLocals)
+		m.exprs(n.Condition)
+		m.block(n.Body)
 	case *ast.RepeatStatement:
-		scanBlockMutations(n.Body, assigned, upval, insideFn, fnLocals)
-		recurseExpr(n.Condition)
+		m.block(n.Body)
+		m.exprs(n.Condition)
 	case *ast.NumericForStatement:
-		recurseExpr(n.Start)
-		recurseExpr(n.Limit)
-		recurseExpr(n.Step)
-		scanBlockMutations(n.Body, assigned, upval, insideFn, fnLocals)
+		m.exprs(n.Start, n.Limit, n.Step)
+		m.block(n.Body)
 	case *ast.GenericForStatement:
-		for _, e := range n.Exprs {
-			recurseExpr(e)
-		}
-		scanBlockMutations(n.Body, assigned, upval, insideFn, fnLocals)
+		m.exprs(n.Exprs...)
+		m.block(n.Body)
 	case *ast.IfStatement:
 		for _, cl := range n.Clauses {
-			recurseExpr(cl.Condition)
-			scanBlockMutations(cl.Body, assigned, upval, insideFn, fnLocals)
+			m.exprs(cl.Condition)
+			m.block(cl.Body)
 		}
-		scanBlockMutations(n.Else, assigned, upval, insideFn, fnLocals)
+		m.block(n.Else)
 	case *ast.MatchStatement:
-		recurseExpr(n.Subject)
+		m.exprs(n.Subject)
 		for i := range n.Arms {
 			arm := &n.Arms[i]
-			for _, v := range arm.Pattern.Values {
-				recurseExpr(v)
-			}
-			if arm.Guard != nil {
-				recurseExpr(arm.Guard)
-			}
-			scanStatementMutations(arm.Body, assigned, upval, insideFn, fnLocals)
+			m.exprs(arm.Pattern.Values...)
+			m.exprs(arm.Guard)
+			m.statement(arm.Body)
 		}
 	case *ast.TryCatchStatement:
-		scanBlockMutations(n.Try, assigned, upval, insideFn, fnLocals)
-		scanBlockMutations(n.Catch, assigned, upval, insideFn, fnLocals)
+		m.block(n.Try)
+		m.block(n.Catch)
 	case *ast.ThrowStatement:
-		recurseExpr(n.Value)
+		m.exprs(n.Value)
 	case *ast.DeferStatement:
-		recurseExpr(n.Call)
+		m.exprs(n.Call)
 	}
 }
 
-func scanFnMutations(fe *ast.FunctionExpression, assigned, upval map[string]bool) {
+func (m mutationScan) function(fe *ast.FunctionExpression) {
 	if fe == nil {
 		return
 	}
-	locals := map[string]bool{}
+	m.locals = map[string]bool{}
 	for _, p := range fe.Params {
-		locals[p.Name.Name] = true
+		m.declare(p.Name.Name)
+		m.exprs(p.Default)
 	}
-	scanBlockMutations(fe.Body, assigned, upval, true, locals)
+	m.block(fe.Body)
 }
 
-func scanExprMutations(e ast.Expression, assigned, upval map[string]bool, insideFn bool, fnLocals map[string]bool) {
-	switch n := e.(type) {
-	case *ast.FunctionExpression:
-		scanFnMutations(n, assigned, upval)
-	case *ast.ParenExpression:
-		scanExprMutations(n.Inner, assigned, upval, insideFn, fnLocals)
-	case *ast.UnaryExpression:
-		scanExprMutations(n.Operand, assigned, upval, insideFn, fnLocals)
-	case *ast.BinaryExpression:
-		scanExprMutations(n.Left, assigned, upval, insideFn, fnLocals)
-		scanExprMutations(n.Right, assigned, upval, insideFn, fnLocals)
-	case *ast.CallExpression:
-		scanExprMutations(n.Func, assigned, upval, insideFn, fnLocals)
-		for _, a := range n.Args {
-			scanExprMutations(a, assigned, upval, insideFn, fnLocals)
+func (m mutationScan) exprs(es ...ast.Expression) {
+	for _, e := range es {
+		switch n := e.(type) {
+		case *ast.FunctionExpression:
+			m.function(n)
+		case *ast.ParenExpression:
+			m.exprs(n.Inner)
+		case *ast.UnaryExpression:
+			m.exprs(n.Operand)
+		case *ast.BinaryExpression:
+			m.exprs(n.Left, n.Right)
+		case *ast.CallExpression:
+			m.exprs(n.Func)
+			m.exprs(n.Args...)
+		case *ast.MethodCallExpression:
+			m.exprs(n.Object)
+			m.exprs(n.Args...)
+		case *ast.IndexExpression:
+			m.exprs(n.Object, n.Index)
+		case *ast.TableConstructor:
+			for _, f := range n.Fields {
+				m.exprs(f.Key, f.Value)
+			}
+		case *ast.IfExpression:
+			for _, cl := range n.Clauses {
+				m.exprs(cl.Condition, cl.Value)
+			}
+			m.exprs(n.Else)
+		case *ast.TypeAssertionExpression:
+			m.exprs(n.Expr)
 		}
-	case *ast.MethodCallExpression:
-		scanExprMutations(n.Object, assigned, upval, insideFn, fnLocals)
-		for _, a := range n.Args {
-			scanExprMutations(a, assigned, upval, insideFn, fnLocals)
-		}
-	case *ast.IndexExpression:
-		scanExprMutations(n.Object, assigned, upval, insideFn, fnLocals)
-		scanExprMutations(n.Index, assigned, upval, insideFn, fnLocals)
-	case *ast.TableConstructor:
-		for _, f := range n.Fields {
-			scanExprMutations(f.Key, assigned, upval, insideFn, fnLocals)
-			scanExprMutations(f.Value, assigned, upval, insideFn, fnLocals)
-		}
-	case *ast.IfExpression:
-		for _, cl := range n.Clauses {
-			scanExprMutations(cl.Condition, assigned, upval, insideFn, fnLocals)
-			scanExprMutations(cl.Value, assigned, upval, insideFn, fnLocals)
-		}
-		scanExprMutations(n.Else, assigned, upval, insideFn, fnLocals)
-	case *ast.TypeAssertionExpression:
-		scanExprMutations(n.Expr, assigned, upval, insideFn, fnLocals)
 	}
 }

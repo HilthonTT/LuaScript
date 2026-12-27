@@ -1,6 +1,7 @@
 package formatter
 
 import (
+	"math"
 	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
@@ -36,6 +37,8 @@ func (e *emitter) statement(stmt ast.Statement, opts Options) Doc {
 		return e.tryCatchStmt(s, opts)
 	case *ast.ThrowStatement:
 		return concat(text("throw "), e.expr(s.Value, opts))
+	case *ast.DeferStatement:
+		return concat(text("defer "), e.expr(s.Call, opts))
 	case *ast.BreakStatement:
 		return text("break")
 	case *ast.ContinueStatement:
@@ -391,14 +394,15 @@ func (e *emitter) matchStmt(s *ast.MatchStatement, opts Options) Doc {
 	var lines []Doc
 	for i := range s.Arms {
 		arm := &s.Arms[i]
-		parts := []Doc{e.matchPattern(&arm.Pattern, opts)}
+		pattern := e.matchPattern(&arm.Pattern, opts)
+		if i > 0 && (isBareReturn(s.Arms[i-1].Body) || continuesExpression(pattern)) {
+			lines[i-1] = concat(lines[i-1], text(";"))
+		}
+		parts := []Doc{pattern}
 		if arm.Guard != nil {
 			parts = append(parts, text(" if "), e.expr(arm.Guard, opts))
 		}
 		parts = append(parts, text(" -> "), e.statement(arm.Body, opts))
-		if i+1 < len(s.Arms) && (patternCanChain(&s.Arms[i+1].Pattern) || isBareReturn(arm.Body)) {
-			parts = append(parts, text(";"))
-		}
 		lines = append(lines, concat(parts...))
 	}
 	body := nest(opts.indent(), concat(hardLine(), join(hardLine(), lines...)))
@@ -412,15 +416,11 @@ func isBareReturn(s ast.Statement) bool {
 	return ok && len(r.Values) == 0
 }
 
-func patternCanChain(p *ast.MatchPattern) bool {
-	if p.Kind != ast.MatchValue || len(p.Values) == 0 {
-		return false
-	}
-	switch p.Values[0].(type) {
-	case *ast.StringLiteral, *ast.TableConstructor, *ast.ParenExpression:
-		return true
-	}
-	return false
+// continuesExpression reports whether a pattern starts like a call argument or
+// a binary operator, so that the arm before it would swallow it.
+func continuesExpression(pattern Doc) bool {
+	s := renderDoc(pattern, math.MaxInt)
+	return s != "" && strings.ContainsRune("\"({[-~", rune(s[0]))
 }
 
 func (e *emitter) matchPattern(p *ast.MatchPattern, opts Options) Doc {

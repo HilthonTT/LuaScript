@@ -72,6 +72,9 @@ func (*VarargExpression) String() string         { return "..." }
 type Identifier struct {
 	BaseNode
 	Name string
+	// Global makes the name refer to the global even where a local shadows
+	// it. Desugarings that call a builtin (tostring, type) set it.
+	Global bool
 }
 
 func (*Identifier) expressionNode()        {}
@@ -348,4 +351,27 @@ func joinExprs(exprs []Expression, sep string) string {
 		parts[i] = e.String()
 	}
 	return strings.Join(parts, sep)
+}
+
+// HasOptionalLink reports whether the access chain ending in e has a `?.` in it.
+// A nil at that link makes the whole chain nil.
+func HasOptionalLink(e Expression) bool {
+	for {
+		switch n := e.(type) {
+		case *IndexExpression:
+			if n.Optional {
+				return true
+			}
+			e = n.Object
+		case *MethodCallExpression:
+			if n.Optional {
+				return true
+			}
+			e = n.Object
+		case *CallExpression:
+			e = n.Func
+		default:
+			return false
+		}
+	}
 }

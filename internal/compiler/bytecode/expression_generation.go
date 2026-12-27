@@ -29,6 +29,10 @@ func (g *Generator) compileExpression(is *InstructionSet, exp ast.Expression) {
 	case *ast.VarargExpression:
 		is.define(LoadVararg, line, 1)
 	case *ast.Identifier:
+		if e.Global {
+			is.define(GetGlobal, line, e.Name)
+			return
+		}
 		g.compileLoadName(is, e.Name, line)
 	case *ast.FunctionExpression:
 		g.compileFunctionExpression(is, e)

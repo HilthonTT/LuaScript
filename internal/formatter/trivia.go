@@ -1,9 +1,6 @@
 package formatter
 
-import (
-	"sort"
-	"strings"
-)
+import "strings"
 
 type TriviaKind int
 
@@ -14,160 +11,110 @@ const (
 )
 
 type Trivia struct {
-	Line    int
-	EndLine int
-	Col     int
-	Kind    TriviaKind
-	Text    string
+	Line int
+	Col  int
+	Kind TriviaKind
+	Text string
+	// Trailing marks a comment that follows code on its line.
+	Trailing bool
 }
 
+// scanTrivia collects the comments and blank lines of src, in source order.
+// String contents are skipped, so "--" inside one is not a comment.
 func scanTrivia(src string) []Trivia {
 	var out []Trivia
-	line := 1
-	col := 1
-	i := 0
-	n := len(src)
+	line, lineStart := 1, 0
+	lastBlank := 0
 
-	emittedBlankFor := 0
-
-	advance := func(c byte) {
-		if c == '\n' {
-			line++
-			col = 1
-		} else {
-			col++
+	// skipTo moves past src[i:end], keeping the line count.
+	skipTo := func(i, end int) int {
+		if n := strings.Count(src[i:end], "\n"); n > 0 {
+			line += n
+			lineStart = i + strings.LastIndexByte(src[i:end], '\n') + 1
 		}
+		return end
 	}
 
-	for i < n {
-		c := src[i]
-
-		if c == '"' || c == '\'' {
-			quote := c
-			advance(c)
-			i++
-			for i < n {
-				ch := src[i]
-				if ch == '\\' && i+1 < n {
-					advance(ch)
-					i++
-					advance(src[i])
-					i++
-					continue
+	for i := 0; i < len(src); {
+		if i == lineStart {
+			end := lineEnd(src, i)
+			if end < len(src) && strings.TrimSpace(src[i:end]) == "" {
+				if lastBlank != line-1 {
+					out = append(out, Trivia{Line: line, Col: 1, Kind: BlankLine})
 				}
-				if ch == quote {
-					advance(ch)
-					i++
-					break
-				}
-				advance(ch)
-				i++
-			}
-			continue
-		}
-
-		if c == '[' && i+1 < n && src[i+1] == '[' {
-			advance(src[i])
-			i++
-			advance(src[i])
-			i++
-			for i < n {
-				if src[i] == ']' && i+1 < n && src[i+1] == ']' {
-					advance(src[i])
-					i++
-					advance(src[i])
-					i++
-					break
-				}
-				advance(src[i])
-				i++
-			}
-			continue
-		}
-
-		if c == '-' && i+1 < n && src[i+1] == '-' {
-			startLine := line
-			startCol := col
-			start := i
-			advance(src[i])
-			i++
-			advance(src[i])
-			i++
-			if i+1 < n && src[i] == '[' && src[i+1] == '[' {
-				advance(src[i])
-				i++
-				advance(src[i])
-				i++
-				for i < n {
-					if src[i] == ']' && i+1 < n && src[i+1] == ']' {
-						advance(src[i])
-						i++
-						advance(src[i])
-						i++
-						break
-					}
-					advance(src[i])
-					i++
-				}
-				out = append(out, Trivia{
-					Line:    startLine,
-					EndLine: line,
-					Col:     startCol,
-					Kind:    LongComment,
-					Text:    src[start:i],
-				})
+				lastBlank = line
+				i = skipTo(i, end+1)
 				continue
 			}
-			for i < n && src[i] != '\n' {
-				advance(src[i])
-				i++
-			}
-			out = append(out, Trivia{
-				Line:    startLine,
-				EndLine: startLine,
-				Col:     startCol,
-				Kind:    LineComment,
-				Text:    src[start:i],
-			})
-			continue
 		}
 
-		if col == 1 && c != '\n' && (c == ' ' || c == '\t' || c == '\r') {
-			j := i
-			for j < n && src[j] != '\n' {
-				if src[j] != ' ' && src[j] != '\t' && src[j] != '\r' {
-					break
-				}
-				j++
+		switch c := src[i]; {
+		case c == '"' || c == '\'' || c == '`':
+			i = skipTo(i, stringEnd(src, i))
+		case c == '[' && longBracketEnd(src, i) > 0:
+			i = skipTo(i, longBracketEnd(src, i))
+		case strings.HasPrefix(src[i:], "--"):
+			t := Trivia{Line: line, Col: i - lineStart + 1, Kind: LongComment}
+			t.Trailing = strings.TrimSpace(src[lineStart:i]) != ""
+			end := longBracketEnd(src, i+2)
+			if end < 0 {
+				t.Kind = LineComment
+				end = lineEnd(src, i)
 			}
-			if j >= n || src[j] == '\n' {
-				if emittedBlankFor != line-1 {
-					out = append(out, Trivia{Line: line, EndLine: line, Col: 1, Kind: BlankLine})
-				}
-				emittedBlankFor = line
-			}
-		} else if col == 1 && c == '\n' {
-			if emittedBlankFor != line-1 {
-				out = append(out, Trivia{Line: line, EndLine: line, Col: 1, Kind: BlankLine})
-			}
-			emittedBlankFor = line
+			t.Text = src[i:end]
+			i = skipTo(i, end)
+			out = append(out, t)
+		default:
+			i = skipTo(i, i+1)
 		}
-
-		advance(c)
-		i++
 	}
-
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Col < out[j].Col
-	})
 	return out
 }
 
+func lineEnd(src string, i int) int {
+	if n := strings.IndexByte(src[i:], '\n'); n >= 0 {
+		return i + n
+	}
+	return len(src)
+}
+
+// stringEnd returns the index after the quoted string that starts at src[i].
+func stringEnd(src string, i int) int {
+	quote := src[i]
+	for i++; i < len(src); i++ {
+		switch src[i] {
+		case '\\':
+			i++
+		case quote:
+			return i + 1
+		}
+	}
+	return len(src)
+}
+
+// longBracketEnd returns the index after the long bracket ([[...]], [=[...]=])
+// that starts at src[i], or -1 when none does.
+func longBracketEnd(src string, i int) int {
+	if i >= len(src) || src[i] != '[' {
+		return -1
+	}
+	level := 0
+	for i+1+level < len(src) && src[i+1+level] == '=' {
+		level++
+	}
+	if i+1+level >= len(src) || src[i+1+level] != '[' {
+		return -1
+	}
+	body := i + level + 2
+	closing := "]" + strings.Repeat("=", level) + "]"
+	if n := strings.Index(src[body:], closing); n >= 0 {
+		return body + n + len(closing)
+	}
+	return len(src)
+}
+
 func normalizeLineComment(text string) string {
-	t := strings.TrimRight(text, " \t")
+	t := strings.TrimRight(text, " \t\r")
 	if strings.HasPrefix(t, "--!") {
 		return t
 	}

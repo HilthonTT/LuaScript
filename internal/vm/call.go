@@ -145,12 +145,13 @@ func (v *VM) doReturn(f *CallFrame, count int) {
 }
 
 func (v *VM) unwindFrame(f *CallFrame, rets []Value) {
-	f.handlers = nil
-	if len(f.tbc) > 0 || len(f.Deferred) > 0 {
+	f.handlers = f.handlers[:0]
+	if f.owesCleanup() {
 		rets = append([]Value(nil), rets...)
 		v.closeTBC(f, len(f.tbc), nil)
 		v.runDeferred(f)
 	}
+	f.tbc = f.tbc[:0]
 	v.closeUpvaluesAbove(f.Base)
 	v.Stack = v.Stack[:f.Base]
 	v.frames = v.frames[:len(v.frames)-1]
@@ -158,28 +159,14 @@ func (v *VM) unwindFrame(f *CallFrame, rets []Value) {
 	v.releaseFrame(f)
 }
 
+// runDeferred runs f's deferred calls, last in first out. Each is removed
+// before it runs, so if one raises the rest are left for the unwinder. The
+// frame's varargs are passed along for `defer f(...)`.
 func (v *VM) runDeferred(f *CallFrame) {
-	deferred := f.Deferred
-	f.Deferred = nil
-	for i := len(deferred) - 1; i >= 0; i-- {
-		v.callClosure(deferred[i], nil, 0)
-	}
-}
-
-func (v *VM) runDeferredSafely(f *CallFrame) {
-	deferred := f.Deferred
-	f.Deferred = nil
-	for i := len(deferred) - 1; i >= 0; i-- {
-		fd, st := len(v.frames), len(v.Stack)
-		func() {
-			defer func() {
-				if recover() != nil {
-					v.closeUpvaluesAbove(st)
-					v.frames = v.frames[:fd]
-					v.Stack = v.Stack[:st]
-				}
-			}()
-			v.callClosure(deferred[i], nil, 0)
-		}()
+	for len(f.Deferred) > 0 {
+		last := len(f.Deferred) - 1
+		cl := f.Deferred[last]
+		f.Deferred = f.Deferred[:last]
+		v.callClosure(cl, f.Varargs, 0)
 	}
 }

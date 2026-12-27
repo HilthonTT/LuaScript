@@ -9,6 +9,7 @@ type Block struct {
 	BaseNode
 	Statements []Statement
 	Return     *ReturnStatement
+	End        int // line of the token that closes the block
 }
 
 func (*Block) statementNode()         {}

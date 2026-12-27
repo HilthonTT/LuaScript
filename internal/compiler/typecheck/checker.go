@@ -52,6 +52,9 @@ type checker struct {
 	upvalMutated      map[string]bool
 
 	chainMemo chainRefinement
+	lastCall  callReturns
+	// optionalLink is the last checked link of an access chain that has a `?.`.
+	optionalLink ast.Expression
 }
 
 func (c *checker) builtinInScope(name string) bool {
@@ -59,28 +62,19 @@ func (c *checker) builtinInScope(name string) bool {
 	return ok && t == c.builtins[name]
 }
 
-func (c *checker) invalidateCallRefinements() {
-	if len(c.upvalMutated) == 0 {
-		return
-	}
-	for name := range c.upvalMutated {
-		if !c.env.visiblyRefined(name) {
-			continue
-		}
-		if declared, ok := c.env.lookupDeclared(name); ok {
-			c.env.widenRefined(name, declared)
-		}
-	}
-}
+// invalidateCallRefinements forgets what is known about the upvalues that the
+// function just called may have assigned to.
+func (c *checker) invalidateCallRefinements() { c.widenNames(c.upvalMutated) }
 
 func (c *checker) widenLoopAssigned(b *ast.Block) {
-	if b == nil {
-		return
-	}
 	assigned := map[string]bool{}
-	upval := map[string]bool{}
-	scanBlockMutations(b, assigned, upval, false, nil)
-	for name := range assigned {
+	mutationScan{assigned, map[string]bool{}, nil}.block(b)
+	c.widenNames(assigned)
+}
+
+// widenNames resets refined names to their declared types.
+func (c *checker) widenNames(names map[string]bool) {
+	for name := range names {
 		if !c.env.visiblyRefined(name) {
 			continue
 		}
@@ -90,12 +84,9 @@ func (c *checker) widenLoopAssigned(b *ast.Block) {
 	}
 }
 
-func (c *checker) expandRHS(values []ast.Expression, n int) []*Type {
-	return c.expandRHSExpecting(values, n, nil)
-}
-
-// expandRHSExpecting is expandRHS with an expected type per slot, used to
-// check table constructors against the annotation they are assigned to.
+// expandRHSExpecting types an expression list adjusted to n values. The
+// expected types, one per slot, check table constructors against the
+// annotation they are assigned to.
 func (c *checker) expandRHSExpecting(values []ast.Expression, n int, expected []*Type) []*Type {
 	out := make([]*Type, n)
 	for i := range n {
@@ -137,10 +128,11 @@ func (c *checker) installGlobals() {
 		}
 	}
 	c.builtins = map[string]*Type{
-		"assert":  g["assert"],
-		"error":   g["error"],
-		"type":    g["type"],
-		"typeof":  g["typeof"],
-		"require": g["require"],
+		"assert":   g["assert"],
+		"error":    g["error"],
+		"type":     g["type"],
+		"typeof":   g["typeof"],
+		"tostring": g["tostring"],
+		"require":  g["require"],
 	}
 }

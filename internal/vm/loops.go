@@ -133,36 +133,23 @@ func isFloat(v Value) bool { _, ok := v.(float64); return ok }
 
 func (v *VM) tForCall(f *CallFrame, baseSlot, nresults int) {
 	iter := *v.localAt(f, baseSlot)
-	state := *v.localAt(f, baseSlot+1)
-	control := *v.localAt(f, baseSlot+2)
+	args := []Value{*v.localAt(f, baseSlot+1), *v.localAt(f, baseSlot+2)}
 
-	var results []Value
+	base := len(v.Stack)
 	switch g := iter.(type) {
 	case *Closure:
-		base := len(v.Stack)
-		v.callClosure(g, []Value{state, control}, nresults)
-		results = append(results, v.Stack[base:]...)
-		v.Stack = v.Stack[:base]
+		v.callClosure(g, args, nresults)
 	case *GoFunc:
-		raw := g.Fn(v, []Value{state, control})
-		for i := 0; i < nresults; i++ {
-			if i < len(raw) {
-				results = append(results, raw[i])
-			} else {
-				results = append(results, nil)
-			}
-		}
+		v.pushResults(g.Fn(v, args), nresults)
 	default:
-		panic(Errorf("attempt to call a %s value (for iterator)", TypeName(iter)))
-	}
-
-	for i := 0; i < nresults; i++ {
-		var val Value
-		if i < len(results) {
-			val = results[i]
+		results, ok := v.callMMIfNotFunction(iter, args, nresults)
+		if !ok {
+			panic(Errorf("attempt to call a %s value (for iterator)", TypeName(iter)))
 		}
-		*v.localAt(f, baseSlot+3+i) = val
+		v.pushResults(results, nresults)
 	}
+	copy(v.Stack[f.Base+baseSlot+3:], v.Stack[base:])
+	v.popN(nresults)
 }
 
 func (v *VM) tForLoop(f *CallFrame, baseSlot, target int) {

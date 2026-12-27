@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"math"
 	"strconv"
 	"strings"
 
@@ -11,20 +10,15 @@ import (
 	"github.com/hilthontt/luascript/v3/internal/compiler/token"
 )
 
-func int64FromUint64Bits(u uint64) int64 {
-	if u > math.MaxInt64 {
-		return -int64(^u) - 1
-	}
-	return int64(u)
-}
-
 func (p *Parser) parseIntegerLiteral() ast.Expression {
 	tok := p.curToken
 	lit := tok.Literal
 	if strings.HasPrefix(lit, "0x") || strings.HasPrefix(lit, "0X") {
-		if u, err := strconv.ParseUint(lit[2:], 16, 64); err == nil {
+		// As in Lua, only the low 64 bits of a longer literal count.
+		digits := lit[max(2, len(lit)-16):]
+		if u, err := strconv.ParseUint(digits, 16, 64); err == nil {
 			p.nextToken()
-			return &ast.IntegerLiteral{BaseNode: baseAt(tok), Value: int64FromUint64Bits(u)}
+			return &ast.IntegerLiteral{BaseNode: baseAt(tok), Value: int64(u)}
 		}
 		p.error = errors.NewTypeParsingError(lit, "Integer", tok.Line)
 		return nil
@@ -138,6 +132,7 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 	type part struct {
 		text   string
 		isExpr bool
+		line   int
 	}
 
 	var parts []part
@@ -147,13 +142,11 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 		idx := unescapedIndexOfBrace(s)
 
 		if idx == -1 {
-			if len(s) > 0 {
-				parts = append(parts, part{s, false})
-			}
+			parts = append(parts, part{text: s})
 			break
 		}
 		if idx > 0 {
-			parts = append(parts, part{s[:idx], false})
+			parts = append(parts, part{text: s[:idx]})
 		}
 		s = s[idx+1:]
 		depth, end := 1, 0
@@ -185,7 +178,8 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 			p.error = errors.NewTypeParsingError(raw, "InterpolatedString", tok.Line)
 			return &ast.StringLiteral{BaseNode: baseAt(tok), Value: raw}
 		}
-		parts = append(parts, part{s[:end], true})
+		line := tok.Line + strings.Count(raw[:len(raw)-len(s)], "\n")
+		parts = append(parts, part{text: s[:end], isExpr: true, line: line})
 		s = s[end+1:]
 	}
 
@@ -195,8 +189,8 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 		var expr ast.Expression
 		partHeight := 1
 		if pt.isExpr {
-			l := lexer.New(pt.text)
-			sub := New(l)
+			sub := New(lexer.NewAt(pt.text, pt.line))
+			sub.structNames, sub.enumVariants = p.structNames, p.enumVariants
 			sub.nextToken()
 			sub.nextToken()
 			inner := sub.parseExpression()
@@ -214,7 +208,7 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 			}
 			expr = &ast.CallExpression{
 				BaseNode: baseAt(tok),
-				Func:     &ast.Identifier{BaseNode: baseAt(tok), Name: "tostring"},
+				Func:     &ast.Identifier{BaseNode: baseAt(tok), Name: "tostring", Global: true},
 				Args:     []ast.Expression{inner},
 			}
 			partHeight = sub.exprHeight + 1

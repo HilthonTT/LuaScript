@@ -73,9 +73,7 @@ func (g *Generator) compileRepeat(is *InstructionSet, s *ast.RepeatStatement) {
 	closeBase := g.current.locals.nextSlot
 	protos := len(is.Protos)
 	if s.Body != nil {
-		for _, st := range s.Body.Statements {
-			g.compileStatement(is, st)
-		}
+		g.compileStatements(is, s.Body.Statements, false) // the condition still sees the locals
 		if s.Body.Return != nil {
 			g.compileReturn(is, s.Body.Return)
 		}
@@ -138,12 +136,17 @@ func (g *Generator) compileNumericFor(is *InstructionSet, s *ast.NumericForState
 }
 
 func (g *Generator) compileGenericFor(is *InstructionSet, s *ast.GenericForStatement) {
-	g.emitExplistTo(is, s.Exprs, 3, s.Line())
+	g.emitExplistTo(is, s.Exprs, 4, s.Line())
 
 	g.openScope()
+	// The fourth value is closed when the loop ends, however it ends.
+	closing := g.current.locals.define("(for closing)")
 	hiddenBase := g.current.locals.define("(for iter)")
 	g.current.locals.define("(for state)")
 	g.current.locals.define("(for control)")
+	is.define(SetLocal, s.Line(), closing)
+	is.define(MarkTBC, s.Line(), closing, "(for state)")
+	g.current.tbcDepth++
 	is.define(SetLocal, s.Line(), hiddenBase+2)
 	is.define(SetLocal, s.Line(), hiddenBase+1)
 	is.define(SetLocal, s.Line(), hiddenBase)
@@ -294,6 +297,7 @@ func (g *Generator) compileGoto(is *InstructionSet, s *ast.GotoStatement) {
 		slot:       slot,
 		tbcDepth:   tbcDepth,
 		depth:      len(g.current.labelScopes) - 1,
+		bindings:   len(g.current.locals.innermost()),
 	}
 	if tbcDepth > 0 {
 		p.closeTBC = is.define(CloseTBC, s.Line(), 0)
@@ -318,6 +322,18 @@ func patchForwardGoto(p pendingGoto, lbl labelInfo) {
 	}
 	if p.closeUpv != nil && lbl.slot < p.slot {
 		setIntParam(p.closeUpv, lbl.slot)
+	}
+}
+
+// checkGotoLocals reports a forward goto that would skip a local declared
+// between it and its label, whose slot would then hold an unrelated value.
+func (g *Generator) checkGotoLocals(p pendingGoto) {
+	for _, b := range g.current.locals.innermost()[p.bindings:] {
+		if !strings.HasPrefix(b.Name, "(") {
+			g.errs = append(g.errs, fmt.Errorf(
+				"line %d: 'goto %s' jumps into the scope of local '%s'", p.line, p.label, b.Name))
+			return
+		}
 	}
 }
 

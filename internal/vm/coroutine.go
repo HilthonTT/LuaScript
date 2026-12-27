@@ -25,8 +25,8 @@ type Coroutine struct {
 	diedWithError bool
 	deathErr      Value
 
-	// unwinding is set while the coroutine's goroutine runs the __close
-	// handlers owed after it died. It can no longer be resumed into, so a
+	// unwinding is set while the coroutine's goroutine runs the cleanup
+	// owed after it died. It can no longer be resumed into, so a
 	// yield there must fail instead of parking the goroutine.
 	unwinding bool
 }
@@ -62,17 +62,17 @@ func newCoroutine(fn Value) *Coroutine {
 func (co *Coroutine) goroutineBody(v *VM) {
 	defer func() {
 		if r := recover(); r != nil {
+			// The suspended frames still owe their `<close>` variables and
+			// deferred calls. coroutine.close abandons them without an error
+			// of its own, so only a cleanup that raises makes it fail.
 			co.unwinding = true
-			if isCloseSignal(r) {
-				// coroutine.close abandons the coroutine mid-flight; its
-				// suspended frames still owe their `<close>` variables.
-				v.closePendingTBC(nil)
-				co.yieldCh <- yieldMsg{done: true, failed: true, errVal: closeSignal{}}
-				return
+			var errVal Value
+			closing := isCloseSignal(r)
+			if !closing {
+				errVal = v.errorValue(r)
 			}
-			errVal := v.errorValue(r)
-			v.closePendingTBC(errVal)
-			co.yieldCh <- yieldMsg{done: true, failed: true, errVal: errVal}
+			errVal = v.unwindTo(vmMark{}, errVal)
+			co.yieldCh <- yieldMsg{done: true, failed: !closing || errVal != nil, errVal: errVal}
 		}
 	}()
 	args := <-co.resumeCh
@@ -309,7 +309,7 @@ func builtinCoroutineClose(v *VM, args []Value) []Value {
 	}
 	co.status = "dead"
 
-	if msg.failed && !isCloseSignal(msg.errVal) {
+	if msg.failed {
 		return []Value{false, msg.errVal}
 	}
 	return []Value{true}

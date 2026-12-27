@@ -99,16 +99,18 @@ func assignableFunction(from, to *FunctionShape) bool {
 			}
 		}
 	default:
-		if len(from.Params) != len(to.Params) {
+		// A callback may ignore trailing arguments, but not need extra ones.
+		if to.IsVararg {
 			return false
 		}
 		for i, p := range from.Params {
-			if !assignable(to.Params[i], p) {
+			arg := nilT
+			if i < len(to.Params) {
+				arg = to.Params[i]
+			}
+			if !assignable(arg, p) {
 				return false
 			}
-		}
-		if to.IsVararg {
-			return false
 		}
 	}
 

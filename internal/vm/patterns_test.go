@@ -4,8 +4,6 @@ import (
 	"testing"
 )
 
-func nullCall(_ Value, _ []Value) []Value { return nil }
-
 func TestPatternFindBasic(t *testing.T) {
 	cases := []struct {
 		s, pat     string
@@ -102,21 +100,21 @@ func TestPatternQuantifiers(t *testing.T) {
 }
 
 func TestPatternGSubString(t *testing.T) {
-	out, n := PatternGSub("hello world", "o", "0", -1, nullCall)
+	out, n := New().patternGSub("hello world", "o", "0", -1)
 	if out != "hell0 w0rld" || n != 2 {
 		t.Errorf("gsub = (%q, %d), want (hell0 w0rld, 2)", out, n)
 	}
 }
 
 func TestPatternGSubLimit(t *testing.T) {
-	out, n := PatternGSub("aaaa", "a", "b", 2, nullCall)
+	out, n := New().patternGSub("aaaa", "a", "b", 2)
 	if out != "bbaa" || n != 2 {
 		t.Errorf("gsub limited = (%q, %d), want (bbaa, 2)", out, n)
 	}
 }
 
 func TestPatternGSubBackref(t *testing.T) {
-	out, _ := PatternGSub("John Smith", "(%w+) (%w+)", "%2 %1", -1, nullCall)
+	out, _ := New().patternGSub("John Smith", "(%w+) (%w+)", "%2 %1", -1)
 	if out != "Smith John" {
 		t.Errorf("gsub backref = %q, want Smith John", out)
 	}
@@ -126,7 +124,7 @@ func TestPatternGSubWithTable(t *testing.T) {
 	tbl := NewTable(0, 2)
 	tbl.Set("a", "AAA")
 	tbl.Set("b", "BBB")
-	out, n := PatternGSub("a-b-c", "%a", tbl, -1, nullCall)
+	out, n := New().patternGSub("a-b-c", "%a", tbl, -1)
 	if out != "AAA-BBB-c" || n != 3 {
 		t.Errorf("gsub table = (%q, %d), want (AAA-BBB-c, 3)", out, n)
 	}

@@ -270,7 +270,8 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	var method string
 	for p.curTokenIs(token.Dot) {
 		p.nextToken()
-		if !p.expectCur(token.Ident) {
+		if !p.curTokenIsFieldName() {
+			p.expectCur(token.Ident)
 			return nil
 		}
 		dotted = append(dotted, p.curToken.Literal)
@@ -278,7 +279,8 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	}
 	if p.curTokenIs(token.Colon) {
 		p.nextToken()
-		if !p.expectCur(token.Ident) {
+		if !p.curTokenIsFieldName() {
+			p.expectCur(token.Ident)
 			return nil
 		}
 		method = p.curToken.Literal

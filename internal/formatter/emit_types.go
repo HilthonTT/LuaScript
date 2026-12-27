@@ -7,29 +7,43 @@ func (e *emitter) typeNode(t ast.TypeNode, opts Options) Doc {
 	case *ast.TypePrimitive:
 		return text(v.Name)
 	case *ast.TypeLiteral:
+		if v.Kind == ast.LiteralString {
+			return text(quoteLua(v.Str))
+		}
 		return text(v.Raw)
 	case *ast.TypeName:
 		return text(v.Name)
 	case *ast.TypeOptional:
-		return concat(e.typeNode(v.Inner, opts), text("?"))
+		return concat(e.typeMember(v.Inner, opts), text("?"))
 	case *ast.TypeUnion:
-		ms := make([]Doc, len(v.Members))
-		for i, m := range v.Members {
-			ms[i] = e.typeNode(m, opts)
-		}
-		return group(join(concat(line(), text("| ")), ms...))
+		return e.typeMembers("| ", v.Members, opts)
 	case *ast.TypeIntersection:
-		ms := make([]Doc, len(v.Members))
-		for i, m := range v.Members {
-			ms[i] = e.typeNode(m, opts)
-		}
-		return group(join(concat(line(), text("& ")), ms...))
+		return e.typeMembers("& ", v.Members, opts)
 	case *ast.TypeFunction:
 		return e.typeFunc(v, opts)
 	case *ast.TypeTable:
 		return e.typeTable(v, opts)
 	}
 	return text(t.String())
+}
+
+func (e *emitter) typeMembers(op string, members []ast.TypeNode, opts Options) Doc {
+	ms := make([]Doc, len(members))
+	for i, m := range members {
+		ms[i] = e.typeMember(m, opts)
+	}
+	return group(join(concat(line(), text(op)), ms...))
+}
+
+// typeMember emits a member of a union, intersection or optional. The AST does
+// not record parentheses, so put back the ones a compound member needs:
+// without them "((a) -> b) | nil" would turn into a function returning "b | nil".
+func (e *emitter) typeMember(t ast.TypeNode, opts Options) Doc {
+	switch t.(type) {
+	case *ast.TypeFunction, *ast.TypeUnion, *ast.TypeIntersection:
+		return concat(text("("), e.typeNode(t, opts), text(")"))
+	}
+	return e.typeNode(t, opts)
 }
 
 func (e *emitter) typeFunc(t *ast.TypeFunction, opts Options) Doc {

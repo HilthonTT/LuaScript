@@ -208,6 +208,10 @@ func (e *emitter) index(ix *ast.IndexExpression, opts Options) Doc {
 	}
 	if ix.IsDot {
 		if s, ok := ix.Index.(*ast.StringLiteral); ok {
+			switch ix.Object.(type) {
+			case *ast.IntegerLiteral, *ast.FloatLiteral:
+				q = " " + q // "0.x" would read as the number "0." and a name
+			}
 			return concat(e.prefixExpr(ix.Object, opts), text(q+"."), text(s.Value))
 		}
 	}

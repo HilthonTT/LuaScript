@@ -1,6 +1,8 @@
 package formatter
 
 import (
+	"strings"
+
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
 )
 
@@ -28,33 +30,12 @@ func (o Options) indent() int {
 	return o.Indent
 }
 
-func (e *emitter) flushRemainingTrivia() Doc {
-	var parts []Doc
-	first := true
-	for e.ti < len(e.trivia) {
-		t := e.trivia[e.ti]
-		e.ti++
-		if t.Kind == BlankLine {
-			continue
-		}
-		if !first {
-			parts = append(parts, hardLine())
-		}
-		parts = append(parts, e.triviaDoc(t))
-		first = false
-	}
-	if len(parts) == 0 {
-		return nilDoc()
-	}
-	return concat(append([]Doc{hardLine()}, parts...)...)
-}
-
 func (e *emitter) triviaDoc(t Trivia) Doc {
 	switch t.Kind {
 	case LineComment:
 		return text(normalizeLineComment(t.Text))
 	case LongComment:
-		return text(t.Text)
+		return text(strings.ReplaceAll(t.Text, "\r\n", "\n"))
 	default:
 		return nilDoc()
 	}
@@ -69,26 +50,32 @@ func (e *emitter) block(b *ast.Block, opts Options) Doc {
 }
 
 func (e *emitter) blockContent(b *ast.Block, opts Options) Doc {
-	if b == nil || b.IsEmpty() {
+	if b == nil {
 		return nilDoc()
 	}
 	var lines []Doc
 
+	// appendTriviaUntil emits what precedes the code on line upto. A comment
+	// trailing a statement stays on that statement's line.
 	appendTriviaUntil := func(upto int) {
-		prevBlank := false
-		for e.ti < len(e.trivia) && e.trivia[e.ti].Line < upto {
+		afterStatement, prevBlank := len(lines) > 0, false
+		for ; e.ti < len(e.trivia); e.ti++ {
 			t := e.trivia[e.ti]
-			e.ti++
-			if t.Kind == BlankLine {
+			if t.Line > upto || t.Line == upto && t.Trailing {
+				break
+			}
+			switch {
+			case t.Kind == BlankLine:
 				if prevBlank || len(lines) == 0 {
 					continue
 				}
 				lines = append(lines, nilDoc())
-				prevBlank = true
-				continue
+			case t.Trailing && afterStatement:
+				lines[len(lines)-1] = concat(lines[len(lines)-1], text(" "), e.triviaDoc(t))
+			default:
+				lines = append(lines, e.triviaDoc(t))
 			}
-			lines = append(lines, e.triviaDoc(t))
-			prevBlank = false
+			afterStatement, prevBlank = false, t.Kind == BlankLine
 		}
 	}
 
@@ -103,6 +90,10 @@ func (e *emitter) blockContent(b *ast.Block, opts Options) Doc {
 	if b.Return != nil {
 		appendTriviaUntil(b.Return.Line())
 		lines = append(lines, e.returnStmt(b.Return, opts))
+	}
+	appendTriviaUntil(b.End)
+	for len(lines) > 0 && lines[len(lines)-1] == nilDoc() {
+		lines = lines[:len(lines)-1] // no blank line before the closing keyword
 	}
 
 	parts := make([]Doc, 0, len(lines)*2)

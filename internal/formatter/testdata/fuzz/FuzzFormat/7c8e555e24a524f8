@@ -1,0 +1,2 @@
+go test fuzz v1
+string("function A()match 00do A{}->0\"\"0{}->return end end")

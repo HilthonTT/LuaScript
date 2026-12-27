@@ -639,7 +639,7 @@ func (p *Parser) parseTableField() (ast.TableField, bool) {
 		val := p.parseExpression()
 		return ast.TableField{Key: key, Value: val, IsBracketed: true}, true
 	}
-	if p.curTokenIs(token.Ident) && p.peekTokenIs(token.Assign) {
+	if p.curTokenIsFieldName() && p.peekTokenIs(token.Assign) {
 		nameTok := p.curToken
 		key := &ast.Identifier{BaseNode: baseAt(nameTok), Name: nameTok.Literal}
 		p.nextToken()

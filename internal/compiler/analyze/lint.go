@@ -192,7 +192,9 @@ func (p lintPass) lintExpr(e ast.Expression, sc *scope, rep *Report) {
 	w.onExpr = func(x ast.Expression) {
 		switch n := x.(type) {
 		case *ast.Identifier:
-			markName(n.Name, sc)
+			if !n.Global {
+				markName(n.Name, sc)
+			}
 		case *ast.FunctionExpression:
 			p.lintFunc(n, sc, rep)
 		}

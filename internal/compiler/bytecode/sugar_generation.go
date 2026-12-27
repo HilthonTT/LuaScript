@@ -11,7 +11,7 @@ const (
 	restRecordGlobal = "__rest_record"
 )
 
-// chainHasOptional is hasOptionalLink for the generator's recursive descent.
+// chainHasOptional is ast.HasOptionalLink for the generator's recursive descent.
 // Compiling a.b.c... visits every suffix of the chain, and re-walking the
 // rest of the chain at each step made long chains quadratic. A chain with no
 // optional link has none in its base either, so the base is remembered and
@@ -20,7 +20,7 @@ func (g *Generator) chainHasOptional(e ast.Expression) bool {
 	if e == nil {
 		return false
 	}
-	if e != g.plainChain && hasOptionalLink(e) {
+	if e != g.plainChain && ast.HasOptionalLink(e) {
 		return true
 	}
 	switch n := e.(type) {
@@ -32,27 +32,6 @@ func (g *Generator) chainHasOptional(e ast.Expression) bool {
 		g.plainChain = n.Func
 	}
 	return false
-}
-
-func hasOptionalLink(e ast.Expression) bool {
-	for {
-		switch n := e.(type) {
-		case *ast.IndexExpression:
-			if n.Optional {
-				return true
-			}
-			e = n.Object
-		case *ast.MethodCallExpression:
-			if n.Optional {
-				return true
-			}
-			e = n.Object
-		case *ast.CallExpression:
-			e = n.Func
-		default:
-			return false
-		}
-	}
 }
 
 func (g *Generator) compileOptionalChain(is *InstructionSet, e ast.Expression) {

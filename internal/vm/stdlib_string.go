@@ -39,10 +39,7 @@ func buildStringLibrary() *Table {
 		if n <= 0 {
 			return []Value{""}
 		}
-		sep := ""
-		if len(args) >= 3 {
-			sep = StringArg("string.rep", 3, args)
-		}
+		sep := OptString("string.rep", 3, args, "")
 		const maxRepLen = 256 * 1024 * 1024
 		unit := int64(len(s) + len(sep))
 		if unit == 0 {
@@ -67,11 +64,8 @@ func buildStringLibrary() *Table {
 	add("sub", func(_ *VM, args []Value) []Value {
 		s := StringArg("string.sub", 1, args)
 		i := IntArg("string.sub", 2, args)
-		j := int64(len(s))
-		if len(args) >= 3 {
-			j = IntArg("string.sub", 3, args)
-		}
 		ln := int64(len(s))
+		j := OptInt("string.sub", 3, args, ln)
 		if i < 0 {
 			i = ln + i + 1
 		}
@@ -214,9 +208,7 @@ func buildStringLibrary() *Table {
 				}
 			}
 		}
-		out, count := PatternGSub(s, pat, repl, n, func(fn Value, fnArgs []Value) []Value {
-			return v.CallValue(fn, fnArgs, -1)
-		})
+		out, count := v.patternGSub(s, pat, repl, n)
 		return []Value{out, int64(count)}
 	})
 	add("format", func(v *VM, args []Value) []Value {
@@ -308,8 +300,7 @@ func luaFormat(v *VM, format string, args []Value) string {
 		case 'o', 'x', 'X':
 			b.WriteString(fmt.Sprintf(spec, uint64(fmtArgInt(nextArg()))))
 		case 'c':
-			b.WriteString(fmt.Sprintf(replaceVerb(spec, 's'),
-				string(byte(fmtArgInt(nextArg())))))
+			b.WriteString(padText(spec, string([]byte{byte(fmtArgInt(nextArg()))})))
 		case 'g', 'G':
 			f := fmtArgFloat(nextArg())
 			if math.IsInf(f, 0) || math.IsNaN(f) {
@@ -327,12 +318,15 @@ func luaFormat(v *VM, format string, args []Value) string {
 				break
 			}
 			b.WriteString(fmt.Sprintf(spec, f))
-		case 'a':
-			b.WriteString(fmt.Sprintf(replaceVerb(spec, 'x'), fmtArgFloat(nextArg())))
-		case 'A':
-			b.WriteString(fmt.Sprintf(replaceVerb(spec, 'X'), fmtArgFloat(nextArg())))
+		case 'a', 'A':
+			b.WriteString(formatHexFloat(spec, fmtArgFloat(nextArg())))
 		case 's':
-			b.WriteString(fmt.Sprintf(spec, ToStringMM(v, nextArg())))
+			s := ToStringMM(v, nextArg())
+			if _, prec, ok := strings.Cut(spec[:len(spec)-1], "."); ok {
+				n, _ := strconv.Atoi(prec) // "%.s" means precision 0
+				s = s[:min(n, len(s))]
+			}
+			b.WriteString(padText(spec, s))
 		case 'q':
 			b.WriteString(formatQ(nextArg()))
 		default:
@@ -364,26 +358,41 @@ func formatNonFinite(spec string, f float64) string {
 			body = " " + body
 		}
 	}
-	width := 0
-	for k := 0; k < len(flags); k++ {
-		c := flags[k]
-		if c == '.' {
-			break
-		}
-		if c >= '1' && c <= '9' || (c == '0' && width > 0) {
-			width = width*10 + int(c-'0')
-		}
-	}
-	if v := spec[len(spec)-1]; v == 'E' || v == 'F' || v == 'G' {
+	if v := spec[len(spec)-1]; v >= 'A' && v <= 'Z' {
 		body = strings.ToUpper(body)
 	}
-	if pad := width - len(body); pad > 0 {
-		if strings.IndexByte(flags, '-') >= 0 {
-			return body + strings.Repeat(" ", pad)
-		}
-		return strings.Repeat(" ", pad) + body
+	return padText(spec, body)
+}
+
+// padText pads s with spaces to the width in spec. Like C, and unlike fmt, it
+// counts bytes rather than runes.
+func padText(spec, s string) string {
+	flags, _, _ := strings.Cut(spec[1:len(spec)-1], ".")
+	width, _ := strconv.Atoi(strings.TrimLeft(flags, "-+ #0"))
+	pad := strings.Repeat(" ", max(width-len(s), 0))
+	if strings.Contains(flags, "-") {
+		return s + pad
 	}
-	return body
+	return pad + s
+}
+
+// formatHexFloat renders %a the way C does: Go writes at least two exponent
+// digits ("p+00"), C as few as possible ("p+0").
+func formatHexFloat(spec string, f float64) string {
+	if math.IsInf(f, 0) || math.IsNaN(f) {
+		return formatNonFinite(spec, f)
+	}
+	verb := spec[len(spec)-1] - 'a' + 'x'
+	flags, prec, hasPrec := strings.Cut(spec[1:len(spec)-1], ".")
+	conv := "%" + strings.TrimRight(flags, "0123456789-#")
+	if hasPrec {
+		conv += "." + prec
+	}
+	s := fmt.Sprintf(conv+string(verb), f)
+	if n := len(s); s[n-2] == '0' && (s[n-3] == '+' || s[n-3] == '-') {
+		s = s[:n-2] + s[n-1:]
+	}
+	return padText(spec, s)
 }
 
 func replaceVerb(spec string, verb byte) string {
@@ -449,7 +458,7 @@ func formatQ(v Value) string {
 		if math.IsNaN(x) {
 			return "(0/0)"
 		}
-		return strconv.FormatFloat(x, 'x', -1, 64)
+		return formatHexFloat("%a", x)
 	case bool:
 		if x {
 			return "true"

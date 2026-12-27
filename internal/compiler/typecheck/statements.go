@@ -369,13 +369,11 @@ func (c *checker) walkReturn(r *ast.ReturnStatement) {
 			c.errAssign(v.Line(), got, declared[i])
 		}
 	}
-	if len(r.Values) < len(declared) {
-		for i := len(r.Values); i < len(declared); i++ {
-			if !assignable(nilT, declared[i]) {
-				c.errf(r.Line(), "missing-return",
-					"function declared to return %d values, returning %d (slot %d expects %q)",
-					len(declared), len(r.Values), i+1, declared[i].String())
-			}
+	for i := c.valueCount(r.Values); i < len(declared); i++ {
+		if !assignable(nilT, declared[i]) {
+			c.errf(r.Line(), "missing-return",
+				"function declared to return %d values, returning %d (slot %d expects %q)",
+				len(declared), len(r.Values), i+1, declared[i].String())
 		}
 	}
 }

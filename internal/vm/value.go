@@ -78,6 +78,11 @@ func ToStringMM(v *VM, val Value) string {
 		}
 		panic(Errorf("'__tostring' must return a string"))
 	}
+	if t, ok := val.(*Table); ok && t.metatable != nil {
+		if name, ok := t.metatable.Get("__name").(string); ok {
+			return fmt.Sprintf("%s: %p", name, t)
+		}
+	}
 	return ToString(val)
 }
 

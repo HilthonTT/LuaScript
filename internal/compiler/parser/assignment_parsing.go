@@ -139,28 +139,7 @@ func isAssignTarget(e ast.Expression) bool {
 	case *ast.Identifier:
 		return true
 	case *ast.IndexExpression:
-		return !hasOptionalAccess(n)
+		return !ast.HasOptionalLink(n)
 	}
 	return false
-}
-
-func hasOptionalAccess(e ast.Expression) bool {
-	for {
-		switch n := e.(type) {
-		case *ast.IndexExpression:
-			if n.Optional {
-				return true
-			}
-			e = n.Object
-		case *ast.MethodCallExpression:
-			if n.Optional {
-				return true
-			}
-			e = n.Object
-		case *ast.CallExpression:
-			e = n.Func
-		default:
-			return false
-		}
-	}
 }

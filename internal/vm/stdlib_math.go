@@ -49,29 +49,19 @@ func buildMathLibrary() *Table {
 	add("log", func(_ *VM, args []Value) []Value {
 		x := FloatArg("math.log", 1, args)
 		if len(args) >= 2 {
-			b := FloatArg("math.log", 2, args)
-			return []Value{math.Log(x) / math.Log(b)}
+			switch b := FloatArg("math.log", 2, args); b {
+			case 2: // exact for powers of two, unlike the quotient below
+				return []Value{math.Log2(x)}
+			case 10:
+				return []Value{log10(x)}
+			default:
+				return []Value{math.Log(x) / math.Log(b)}
+			}
 		}
 		return []Value{math.Log(x)}
 	})
-	add("max", func(_ *VM, args []Value) []Value {
-		best := AnyArg("math.max", 1, args)
-		for _, a := range args[1:] {
-			if mathLess(best, a) {
-				best = a
-			}
-		}
-		return []Value{best}
-	})
-	add("min", func(_ *VM, args []Value) []Value {
-		best := AnyArg("math.min", 1, args)
-		for _, a := range args[1:] {
-			if mathLess(a, best) {
-				best = a
-			}
-		}
-		return []Value{best}
-	})
+	add("max", extremum("math.max", func(best, x Value) bool { return less(best, x) }))
+	add("min", extremum("math.min", func(best, x Value) bool { return less(x, best) }))
 	add("fmod", func(_ *VM, args []Value) []Value {
 		if len(args) >= 2 {
 			if xi, okx := args[0].(int64); okx {
@@ -177,24 +167,22 @@ func buildMathLibrary() *Table {
 	return t
 }
 
-func mathLess(a, b Value) bool {
-	switch x := a.(type) {
-	case int64:
-		switch y := b.(type) {
-		case int64:
-			return x < y
-		case float64:
-			return float64(x) < y
+// extremum builds math.max / math.min; better reports whether x beats best.
+func extremum(name string, better func(best, x Value) bool) func(*VM, []Value) []Value {
+	return func(_ *VM, args []Value) []Value {
+		var best Value
+		for n := 1; n == 1 || n <= len(args); n++ {
+			i, f, isInt, _ := NumArg(name, n, args)
+			var x Value = f
+			if isInt {
+				x = i
+			}
+			if best == nil || better(best, x) {
+				best = x
+			}
 		}
-	case float64:
-		switch y := b.(type) {
-		case int64:
-			return x < float64(y)
-		case float64:
-			return x < y
-		}
+		return []Value{best}
 	}
-	panic(Errorf("bad argument to 'math.max' or 'math.min' (number expected, got %s)", TypeName(b)))
 }
 
 func roundToInt(name string, round func(float64) float64) func(*VM, []Value) []Value {
