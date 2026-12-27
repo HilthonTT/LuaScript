@@ -1,4 +1,7 @@
-export const metadata = { title: "CLI & tooling" };
+export const metadata = {
+  title: "CLI & tooling",
+  description: "Every luascript subcommand and flag: run, REPL, fmt, build, analyze, test, profile, pkg and lsp.",
+};
 
 # CLI & tooling
 
@@ -356,7 +359,7 @@ A spec is a `host/path`, not a URL. Fetching shells out to `git`, which must be 
 
 Hover and completion for the standard library come from the same `internal/docs/` registry that powers `luascript doc`, so the editor and the man pages never disagree. Pass `-log path` to write debug logs to a file.
 
-Any LSP-capable editor can launch `luascript lsp`. The repository includes a VS Code extension in [`client/`](https://github.com/HilthonTT/LuaScript/tree/main/client) that does it for you and adds syntax highlighting. See [Installation](/docs/installation/#editor-support-vs-code) for how to build and install it, and the `luascript.server.path` setting to point it at your own binary.
+Any LSP-capable editor can launch `luascript lsp`. The repository includes a VS Code extension in [`editors/vscode/`](https://github.com/HilthonTT/LuaScript/tree/main/editors/vscode) that does it for you and adds syntax highlighting. See [Installation](/docs/installation/#editor-support-vs-code) for how to build and install it, and the `luascript.server.path` setting to point it at your own binary.
 
 ## Bonsai mode
 

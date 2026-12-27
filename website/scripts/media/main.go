@@ -132,7 +132,7 @@ func sceneDir(name string) string {
 
 // ---- shared choreography ------------------------------------------------
 
-func prompt() Line { return Line{{Text: "~/demo ", FG: cDim}, {Text: "$ ", FG: cPurple, Bold: true}} }
+func prompt() Line { return Line{{Text: "~/demo ", FG: cDim}, {Text: "$ ", FG: cAccent, Bold: true}} }
 
 // typeCommand types cmd at a shell prompt, one character per frame.
 func typeCommand(rec *Recorder, t *Term, cmd string) {
@@ -182,7 +182,7 @@ func ansiLines(out string, base Span) []Line {
 				case "34", "94":
 					cur.FG = cBlue
 				case "35", "95":
-					cur.FG = cMagenta
+					cur.FG = cAccent
 				case "36", "96":
 					cur.FG = cCyan
 				}
@@ -267,7 +267,7 @@ end
 	writeFile(dir, "planets.lsc", src)
 	out := luascript(dir, "planets.lsc")
 
-	w, rec := newEditorWindow(f, "planets.lsc — luascript", "planets.lsc", 16, 6)
+	w, rec := newEditorWindow(f, "planets.lsc", "planets.lsc", 16, 6)
 	rec.Snap(400)
 	typeCode(rec, w.Editor, src, 3)
 	rec.Snap(700)
@@ -296,7 +296,7 @@ print(area(3, "4"))
 	writeFile(dir, "area.lsc", fixed)
 	good := luascript(dir, "area.lsc")
 
-	w, rec := newEditorWindow(f, "area.lsc — luascript", "area.lsc", 8, 7)
+	w, rec := newEditorWindow(f, "area.lsc", "area.lsc", 8, 7)
 	rec.Snap(400)
 	typeCode(rec, w.Editor, src, 3)
 	rec.Snap(600)
@@ -362,7 +362,7 @@ print(area(Shape.Circle(2)), area(Shape.Rect(3, 4)))
 	writeFile(dir, "shapes.lsc", head+unitArm+tail)
 	good := luascript(dir, "shapes.lsc")
 
-	w, rec := newEditorWindow(f, "shapes.lsc — luascript", "shapes.lsc", 15, 6)
+	w, rec := newEditorWindow(f, "shapes.lsc", "shapes.lsc", 15, 6)
 	rec.Snap(400)
 	typeCode(rec, w.Editor, head+tail, 3)
 	rec.Snap(600)
@@ -436,7 +436,7 @@ func sceneREPL(f *fonts) {
 	}
 
 	banner := luascriptBanner()
-	w := &Window{W: 980, H: chromeH + 8 + 20*lineHeight + 14, Title: "luascript — REPL", f: f,
+	w := &Window{W: 980, H: chromeH + 8 + 20*lineHeight + 14, Title: "luascript", f: f,
 		Term: &Term{Rows: 20}}
 	rec := NewRecorder(w)
 	t := w.Term
@@ -445,7 +445,7 @@ func sceneREPL(f *fonts) {
 		t.Print(l)
 	}
 	rec.Snap(900)
-	replPrompt := func() Line { return Line{{Text: "luascript » ", FG: cMagenta}} }
+	replPrompt := func() Line { return Line{{Text: "luascript » ", FG: cAccent}} }
 	for i, s := range steps {
 		t.Print(replPrompt())
 		t.Caret = true
@@ -482,7 +482,7 @@ func luascriptBanner() []Line {
 	logo := s[start : start+strings.Index(s[start:], "`")]
 	var lines []Line
 	for _, l := range strings.Split(strings.Trim(logo, "\n"), "\n") {
-		lines = append(lines, plain(l, cPurple))
+		lines = append(lines, plain(l, cAccent))
 	}
 	v := strings.TrimSpace(luascript(workDir, "-v"))
 	if m := regexp.MustCompile(`Version: ([^,]+)`).FindStringSubmatch(v); m != nil {
@@ -515,7 +515,7 @@ func sceneTest(f *fonts) {
 		case trim == "PASS":
 			l = Line{{Text: "PASS", FG: cOK, Bold: true}}
 		case strings.HasSuffix(trim, ".lsc"):
-			l = Line{{Text: txt, FG: cPurple, Bold: true}}
+			l = Line{{Text: txt, FG: cAccent, Bold: true}}
 		case strings.Contains(trim, "passed"):
 			l = Line{{Text: txt, FG: cDim}}
 		}

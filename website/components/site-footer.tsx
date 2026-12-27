@@ -3,28 +3,28 @@ import Link from "next/link";
 import { site } from "@/lib/site";
 import { Logo } from "./logo";
 
+const links = [
+  { href: "/docs/", label: "Docs" },
+  { href: "/docs/quick-start/", label: "Quick start" },
+  { href: site.repo, label: "GitHub" },
+  { href: `${site.repo}/releases`, label: "Releases" },
+];
+
 export function SiteFooter() {
   return (
-    <footer className="border-t border-white/5">
-      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-5 py-10 text-sm text-mist-400 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-4">
+    <footer className="mt-auto border-t border-line">
+      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-5 py-8 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Logo />
-          <span>MIT licensed · written in Go</span>
+          <span>MIT licensed</span>
         </div>
-        <div className="flex flex-wrap gap-6">
-          <Link href="/docs/" className="hover:text-white">
-            Docs
-          </Link>
-          <Link href="/docs/quick-start/" className="hover:text-white">
-            Quick start
-          </Link>
-          <a href={site.repo} className="hover:text-white">
-            GitHub
-          </a>
-          <a href={`${site.repo}/releases`} className="hover:text-white">
-            Releases
-          </a>
-        </div>
+        <nav aria-label="Footer" className="flex flex-wrap gap-6">
+          {links.map((l) => (
+            <Link key={l.href} href={l.href} className="hover:text-ink">
+              {l.label}
+            </Link>
+          ))}
+        </nav>
       </div>
     </footer>
   );

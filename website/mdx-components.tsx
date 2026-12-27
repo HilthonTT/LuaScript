@@ -2,7 +2,8 @@ import type { MDXComponents } from "mdx/types";
 import Link from "next/link";
 
 import { Media } from "@/components/media";
-import { Callout, Kbd } from "@/components/mdx-parts";
+import { Callout, Kbd, Pre } from "@/components/mdx-parts";
+import { Pipeline } from "@/components/pipeline";
 
 /**
  * Markdown links render as plain <a>, which skips the GitHub Pages base path.
@@ -14,5 +15,5 @@ function A({ href = "", ...props }: React.ComponentProps<"a">) {
 }
 
 export function useMDXComponents(components: MDXComponents): MDXComponents {
-  return { ...components, a: A, Media, Callout, Kbd };
+  return { ...components, a: A, pre: Pre, Callout, Kbd, Media, Pipeline };
 }

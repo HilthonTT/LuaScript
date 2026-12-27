@@ -1,22 +1,22 @@
 import { createHighlighter, type Highlighter } from "shiki";
 
-import luascript from "./luascript.tmLanguage.json";
+import codeThemes from "./code-themes.json";
+import { luascriptGrammar } from "./grammar.mjs";
 
 let highlighter: Promise<Highlighter> | undefined;
 
 /**
- * Highlights LuaScript at build time with the same grammar and theme the
+ * Highlights LuaScript at build time with the same grammar and themes the
  * docs use, so landing-page snippets and docs code blocks match.
  */
 export async function highlightLuaScript(code: string): Promise<string> {
   highlighter ??= createHighlighter({
-    themes: ["vesper"],
-    // The grammar JSON is a valid TextMate grammar; shiki wants its own type.
-    langs: [{ ...(luascript as object), name: "luascript" } as never],
+    themes: Object.values(codeThemes),
+    langs: [luascriptGrammar],
   });
   return (await highlighter).codeToHtml(code.trim(), {
     lang: "luascript",
-    theme: "vesper",
-    colorReplacements: { "#101010": "transparent" },
+    themes: codeThemes,
+    defaultColor: false,
   });
 }

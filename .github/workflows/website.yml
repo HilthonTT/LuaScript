@@ -3,9 +3,18 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["website/**", ".github/workflows/website.yml"]
+    # The site also reads the release number and the editor's grammar.
+    paths:
+      - "website/**"
+      - "editors/vscode/syntaxes/**"
+      - "internal/version/version.go"
+      - ".github/workflows/website.yml"
   pull_request:
-    paths: ["website/**", ".github/workflows/website.yml"]
+    paths:
+      - "website/**"
+      - "editors/vscode/syntaxes/**"
+      - "internal/version/version.go"
+      - ".github/workflows/website.yml"
   workflow_dispatch:
 
 permissions:

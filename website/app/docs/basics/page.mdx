@@ -1,4 +1,7 @@
-export const metadata = { title: "Basics" };
+export const metadata = {
+  title: "Basics",
+  description: "Values, variables, operators and control flow: the Lua 5.4 foundation LuaScript shares.",
+};
 
 # Basics
 
@@ -211,7 +214,7 @@ Any function can serve as an iterator; [`coroutine.wrap`](/docs/coroutines/) is 
 
 ### break, goto and continue
 
-`break` exits the innermost loop. `goto label` jumps to a `::label::` visible in the enclosing blocks, which is how Lua 5.4 spells "skip to the next iteration":
+`break` exits the innermost loop. `goto label` jumps to a `::label::` visible in the enclosing blocks, which is how Lua 5.4 spells "skip to the next iteration". Jumping into the scope of a `local` is a compile error:
 
 ```luascript
 for i = 1, 3 do

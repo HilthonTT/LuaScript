@@ -1,47 +1,55 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import { site } from "@/lib/site";
 import { GithubIcon } from "./github-icon";
 import { Logo } from "./logo";
+import { ThemeToggle } from "./theme-toggle";
 
 const links = [
-  { href: "/#features", label: "Features" },
   { href: "/docs/", label: "Docs" },
   { href: "/docs/types/", label: "Types" },
   { href: "/docs/native-modules/", label: "Library" },
 ];
 
 export function SiteHeader() {
+  const path = usePathname();
+  // The most specific link wins: /docs/types/ is not also "Docs".
+  const active = links.findLast((l) => path.startsWith(l.href))?.href;
   return (
-    <header className="sticky top-0 z-40 border-b border-white/5 bg-ink-900/70 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-5">
-        <Link href="/" aria-label="LuaScript home">
-          <Logo />
-        </Link>
-        <nav className="flex items-center gap-1 text-sm text-mist-300">
-          {links.map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              className="hidden rounded-lg px-3 py-2 transition hover:bg-white/5 hover:text-white sm:block"
-            >
-              {l.label}
-            </Link>
-          ))}
-          <Link
-            href="/docs/"
-            className="rounded-lg px-3 py-2 transition hover:bg-white/5 hover:text-white sm:hidden"
-          >
-            Docs
+    <header className="sticky top-0 z-40 border-b border-line bg-canvas">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-5">
+        <div className="flex items-center gap-8">
+          <Link href="/" aria-label="LuaScript home">
+            <Logo />
           </Link>
+          <nav className="flex gap-6 text-sm">
+            {links.map((l) => (
+              <Link
+                key={l.href}
+                href={l.href}
+                aria-current={active === l.href ? "page" : undefined}
+                className={`transition-colors hover:text-ink ${
+                  active === l.href ? "font-medium text-ink" : "text-muted"
+                } ${l.href === "/docs/" ? "" : "hidden sm:block"}`}
+              >
+                {l.label}
+              </Link>
+            ))}
+          </nav>
+        </div>
+        <div className="flex items-center gap-1">
+          <ThemeToggle />
           <a
             href={site.repo}
-            className="ml-2 flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 transition hover:border-white/25 hover:text-white"
+            aria-label="LuaScript on GitHub"
+            className="rounded-md p-2 text-muted transition-colors hover:bg-raised hover:text-ink"
           >
             <GithubIcon />
-            <span className="hidden sm:inline">GitHub</span>
           </a>
-        </nav>
+        </div>
       </div>
     </header>
   );

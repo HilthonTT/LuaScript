@@ -1,4 +1,7 @@
-export const metadata = { title: "Native modules" };
+export const metadata = {
+  title: "Native modules",
+  description: "Reference for the modules built into the interpreter: json, http, db, crypto, regexp and more.",
+};
 
 # Native modules
 
@@ -108,6 +111,8 @@ An HTTP client. The shorthands (`get`, `post`, ...) take a URL directly; `http.r
 
 Any call accepts `opts.json` (serialised, sets `Content-Type`) or `opts.form` (URL-encoded) in place of a body string. Read `Set-Cookie` from `headers_raw`: `headers` comma-joins repeated headers, which breaks cookies.
 
+Credentials stay with the server they were meant for. `Authorization` and `Cookie` headers are dropped when a redirect leaves the original scheme, host or port, and a client's default credentials are not sent to an absolute URL outside its `base_url`.
+
 ```luascript title="http.lsc"
 local http = require("http")
 
@@ -138,7 +143,7 @@ if ok2 then print(r.status, r.headers["Content-Type"]) end
 
 A blocking HTTP server. `server:listen(addr)` blocks the VM goroutine and dispatches handlers **one at a time**: the VM has no locks, so running Lua on two goroutines would corrupt it. In exchange, handlers can share any script state without synchronisation. Keep them quick; long work belongs on a [job queue](/docs/concurrency/).
 
-A handler receives a request table (`method`, `path`, `query` as the raw string, `body`, `host`, `remote_addr`, `headers`) and returns either a string (200, `text/plain`) or a table with `status`, `body` and `headers`. Request bodies are capped at 8 MiB (larger ones get a 413).
+A handler receives a request table (`method`, `path`, `query` as the raw string, `body`, `host`, `remote_addr`, `headers`) and returns either a string (200, `text/plain`) or a table with `status`, `body` and `headers`. Request bodies are capped at 8 MiB (larger ones get a 413). If a handler raises, the client gets a plain 500 and the error text goes to stderr, not into the response.
 
 | Function / method | Description |
 | ----------------- | ----------- |

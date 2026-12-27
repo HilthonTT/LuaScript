@@ -1,4 +1,7 @@
-export const metadata = { title: "Installation" };
+export const metadata = {
+  title: "Installation",
+  description: "Install LuaScript with Go, from a release or from source, and set up VS Code.",
+};
 
 # Installation
 
@@ -137,7 +140,7 @@ Running `luascript` with no arguments opens the REPL. `luascript -h` lists every
 
 ## Editor support: VS Code
 
-The repository includes a VS Code extension in [`client/`](https://github.com/HilthonTT/LuaScript/tree/main/client). It is a thin client: it launches `luascript lsp` and forwards Language Server Protocol traffic over stdio. The server provides diagnostics, hover, completion, document symbols and formatting for `.lsc` files, and the extension adds a TextMate grammar for syntax highlighting.
+The repository includes a VS Code extension in [`editors/vscode/`](https://github.com/HilthonTT/LuaScript/tree/main/editors/vscode). It is a thin client: it launches `luascript lsp` and forwards Language Server Protocol traffic over stdio. The server provides diagnostics, hover, completion, document symbols and formatting for `.lsc` files, and the extension adds a TextMate grammar for syntax highlighting.
 
 The extension is built from source with [Bun](https://bun.sh):
 
@@ -148,7 +151,7 @@ bun run build:server   # go build -> ./bin/luascript.exe
 bun run compile        # compile the TypeScript client to ./out
 ```
 
-To try it, open the `client/` folder in VS Code and press <Kbd>F5</Kbd> (the "Run Extension" launch configuration). An Extension Development Host opens; open any `.lsc` file to activate the extension.
+To try it, open the `editors/vscode/` folder in VS Code and press <Kbd>F5</Kbd> (the "Run Extension" launch configuration). An Extension Development Host opens; open any `.lsc` file to activate the extension.
 
 To produce an installable package:
 

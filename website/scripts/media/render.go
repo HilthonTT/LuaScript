@@ -16,25 +16,27 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// Theme colors, picked to sit on the website's ink background.
+// Theme colors: the dark tokens in app/globals.css, with syntax colors close to
+// the github-dark-default theme the code blocks use.
 var (
-	cBg       = rgb(0x0f0d17)
-	cChrome   = rgb(0x17142a)
-	cDivider  = rgb(0x262140)
-	cText     = rgb(0xe4e1f0)
-	cDim      = rgb(0x7d7895)
-	cGutter   = rgb(0x4a4560)
-	cPurple   = rgb(0xb79cff)
-	cMagenta  = rgb(0xd38cff)
-	cCyan     = rgb(0x67e8f9)
-	cGreen    = rgb(0x86efac)
-	cOK       = rgb(0x4ade80)
-	cRed      = rgb(0xf87171)
-	cYellow   = rgb(0xfcd34d)
-	cOrange   = rgb(0xfdba74)
-	cBlue     = rgb(0x93c5fd)
-	cType     = rgb(0x7dd3fc)
-	cCursor   = rgb(0xc4b5fd)
+	cBg       = rgb(0x161a22)
+	cChrome   = rgb(0x1f2530)
+	cDivider  = rgb(0x2a313d)
+	cText     = rgb(0xe6eaf1)
+	cDim      = rgb(0x94a0b2)
+	cGutter   = rgb(0x566073)
+	cAccent   = rgb(0x8ba6ff)
+	cKeyword  = rgb(0xff9492)
+	cCyan     = rgb(0x79c0ff)
+	cGreen    = rgb(0xa5d6ff)
+	cOK       = rgb(0x4cc38a)
+	cRed      = rgb(0xff8a8a)
+	cYellow   = rgb(0xe2a336)
+	cOrange   = rgb(0xffb77c)
+	cBlue     = rgb(0xd2a8ff)
+	cType     = rgb(0xffb77c)
+	cActive   = rgb(0x1f2530)
+	cCursor   = rgb(0xb9c8ff)
 	cDotRed   = rgb(0xff5f57)
 	cDotAmber = rgb(0xfebc2e)
 	cDotGreen = rgb(0x28c840)
@@ -253,8 +255,8 @@ func (w *Window) Render() *image.RGBA {
 		fillRect(img, image.Rect(0, y, w.W, y+tabH), cChrome)
 		tabW := (utf8.RuneCountInString(e.File)+4)*w.f.advance + 8
 		fillRect(img, image.Rect(0, y, tabW, y+tabH), cBg)
-		fillRect(img, image.Rect(0, y, tabW, y+2), cPurple)
-		w.drawText(img, padX, y+tabH/2+5, Span{Text: "●", FG: cPurple})
+		fillRect(img, image.Rect(0, y, tabW, y+2), cAccent)
+		w.drawText(img, padX, y+tabH/2+5, Span{Text: "●", FG: cAccent})
 		w.drawText(img, padX+2*w.f.advance, y+tabH/2+5, Span{Text: e.File, FG: cText})
 		y += tabH + 10
 
@@ -272,7 +274,7 @@ func (w *Window) Render() *image.RGBA {
 			num := itoa(n + 1)
 			numColor := cGutter
 			if e.Caret && n == e.Row {
-				fillRect(img, image.Rect(0, base-lineHeight+6, w.W, base+6), rgb(0x16132a))
+				fillRect(img, image.Rect(0, base-lineHeight+6, w.W, base+6), cActive)
 				numColor = cDim
 			}
 			w.drawText(img, padX+(2-len(num))*w.f.advance, base, Span{Text: num, FG: numColor})
@@ -353,9 +355,9 @@ func NewRecorder(w *Window) *Recorder {
 // buildPalette spans every theme color blended onto the two backgrounds, so
 // antialiased glyph edges quantize cleanly without dithering.
 func buildPalette() color.Palette {
-	fgs := []color.RGBA{cText, cDim, cGutter, cPurple, cMagenta, cCyan, cGreen, cOK, cRed,
+	fgs := []color.RGBA{cText, cDim, cGutter, cAccent, cKeyword, cCyan, cGreen, cOK, cRed,
 		cYellow, cOrange, cBlue, cType, cCursor, cDotRed, cDotAmber, cDotGreen, cDivider}
-	bgs := []color.RGBA{cBg, cChrome, rgb(0x16132a)}
+	bgs := []color.RGBA{cBg, cChrome, cActive}
 	seen := map[color.RGBA]bool{}
 	var pal color.Palette
 	add := func(c color.RGBA) {
@@ -380,7 +382,7 @@ func buildPalette() color.Palette {
 	}
 	for _, fg := range []color.RGBA{cText, cDim, cGutter, cCursor} {
 		for _, t := range []float64{0.25, 0.5, 0.75} {
-			add(blend(rgb(0x16132a), fg, t))
+			add(blend(cActive, fg, t))
 		}
 	}
 	return pal
@@ -420,9 +422,6 @@ func (r *Recorder) Snap(ms int) {
 	r.delays = append(r.delays, delay)
 }
 
-// Hold extends the current frame.
-func (r *Recorder) Hold(ms int) { r.Snap(ms) }
-
 func diffBox(a, b *image.Paletted) (image.Rectangle, bool) {
 	w, h := a.Rect.Dx(), a.Rect.Dy()
 	minX, minY, maxX, maxY := w, h, -1, -1
@@ -449,7 +448,11 @@ func diffBox(a, b *image.Paletted) (image.Rectangle, bool) {
 	return image.Rect(minX, minY, maxX+1, maxY+1), true
 }
 
+// Save writes the GIF. It opens on the finished screen, so a still preview or a
+// viewer that does not animate shows the result instead of an empty window.
 func (r *Recorder) Save(path string) {
+	r.frames = append([]*image.Paletted{r.prev}, r.frames...)
+	r.delays = append([]int{200}, r.delays...)
 	disposal := make([]byte, len(r.frames))
 	for i := range disposal {
 		disposal[i] = gif.DisposalNone

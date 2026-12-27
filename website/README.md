@@ -21,21 +21,47 @@ To preview the Pages build locally, set the base path the workflow uses:
 | --- | --- |
 | `app/page.tsx` | The landing page |
 | `app/docs/**/page.mdx` | One MDX page per docs topic |
+| `app/globals.css` | Color tokens for both themes, and the docs typography |
 | `lib/docs.ts` | Sidebar order and previous/next links: add new pages here |
-| `lib/luascript.tmLanguage.json` | The TextMate grammar used to highlight ` ```luascript ` fences |
+| `lib/code-themes.json` | The light and dark syntax themes |
+| `lib/grammar.mjs` | Loads the VS Code extension's grammar for ` ```luascript ` fences |
 | `lib/rehype-code.mjs` | rehype-pretty-code wired to that grammar |
-| `components/` | Header, footer, docs nav, `Media`, `Callout`, `Kbd`, `CodeTabs` |
-| `public/logo.svg` | The logo; `favicon.svg` is a copy |
-| `public/media/` | GIFs, screenshots, plots and the pipeline diagram |
+| `lib/version.ts` | Reads the release number from `internal/version` |
+| `components/` | Header, footer, docs navigation and the MDX components |
+| `public/logo.svg` | The logo; `favicon.svg` and `assets/logo.svg` are copies |
+| `public/media/` | Recordings, the traceback screenshot and plots |
 | `scripts/media/` | The Go program that renders the media |
 
-In MDX, `<Media src="run.gif" alt="…" caption="…" />`,
-`<Callout type="info|tip|warn">…</Callout>` and `<Kbd>…</Kbd>` are available
-without imports. Code fences take a title: ` ```luascript title="hello.lsc" `.
+## Writing docs
+
+Every page starts with a title and a one-sentence description, which becomes
+its search-engine summary:
+
+```js
+export const metadata = {
+  title: "Functions",
+  description: "Declaring and calling functions, varargs and closures.",
+};
+```
+
+These components are available without imports:
+
+- `<Callout type="info|tip|warn">…</Callout>`
+- `<Media src="run.gif" alt="…" caption="…" />`
+- `<Kbd>…</Kbd>` and `<Pipeline />`
+
+Code fences take a title: ` ```luascript title="hello.lsc" `.
+
+## Colors
+
+Components use the tokens in `app/globals.css` (`bg-canvas`, `bg-surface`,
+`border-line`, `text-ink`, `text-body`, `text-muted`, `text-accent`) and never
+raw color values, so both themes stay consistent. The same dark palette is
+repeated in `scripts/media/render.go` for the recordings.
 
 ## Media
 
-The terminal GIFs, the traceback screenshot, the plot SVGs and the logo PNGs
+The recordings, the traceback screenshot, the plot SVGs and the logo PNGs
 (`logo.png`, `apple-touch-icon.png`, `og.png`) are generated, not drawn:
 
 ```sh
@@ -48,7 +74,7 @@ through it, and records the real output, so a recording cannot drift from the
 language. Re-render after changing anything a scene shows (error messages, the
 REPL banner, the test runner's output). It is a separate Go module
 (`website/go.mod`) so its rendering dependencies stay out of the interpreter's
-`go.mod`. `pipeline.svg` is hand-written.
+`go.mod`.
 
 The REPL scene is the one approximation: readline cannot read piped input, so
 each value is computed by running the same code and is printed the way the

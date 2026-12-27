@@ -1,4 +1,7 @@
-export const metadata = { title: "Architecture" };
+export const metadata = {
+  title: "Architecture",
+  description: "How LuaScript source becomes bytecode, stage by stage, and how the VM runs it.",
+};
 
 # Architecture
 
@@ -12,7 +15,7 @@ Three constraints shape almost every decision:
 
 ## The pipeline
 
-<Media src="pipeline.svg" alt="The LuaScript compilation pipeline" caption="Source flows through lexer, parser, constcheck, typecheck, constant folding and the bytecode generator before the stack VM runs it." />
+<Pipeline />
 
 The whole pipeline is one function, `CompileToInstructionsWith` in [`internal/compiler/compiler.go`](https://github.com/HilthonTT/LuaScript/blob/main/internal/compiler/compiler.go). Reading it is the fastest way to understand stage ordering.
 
@@ -249,7 +252,7 @@ The compile cache (`compiler/bccache/`) uses this format to skip compilation for
 │   ├── bonsai/        ASCII bonsai side mode
 │   ├── gctune/        GC tuning helpers
 │   └── version/       version string
-├── client/            VS Code extension (TypeScript)
+├── editors/vscode/    VS Code extension (TypeScript)
 ├── examples/          runnable .lsc programs that double as tutorials
 ├── scripts/           build-pgo.sh, benchmark.rb
 └── website/           this documentation site

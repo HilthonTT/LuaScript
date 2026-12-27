@@ -4,17 +4,19 @@
 import rehypePrettyCode from "rehype-pretty-code";
 import { bundledLanguages, createHighlighter } from "shiki";
 
-import luascript from "./luascript.tmLanguage.json" with { type: "json" };
+import codeThemes from "./code-themes.json" with { type: "json" };
+import { luascriptGrammar } from "./grammar.mjs";
 
 export default function rehypeCode() {
   return rehypePrettyCode({
-    theme: "vesper",
+    theme: codeThemes,
+    defaultColor: false,
     keepBackground: false,
     getHighlighter: (options) =>
       createHighlighter({
         ...options,
         langs: [
-          { ...luascript, name: "luascript", aliases: ["lsc"] },
+          luascriptGrammar,
           bundledLanguages.lua,
           bundledLanguages.sh,
           bundledLanguages.bash,

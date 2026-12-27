@@ -1,13 +1,11 @@
 import { Info, Lightbulb, TriangleAlert } from "lucide-react";
 
+import { CopyButton } from "./copy-button";
+
 const callouts = {
-  info: { icon: Info, box: "border-info/30 bg-info/5", tint: "text-info" },
-  tip: { icon: Lightbulb, box: "border-ok/30 bg-ok/5", tint: "text-ok" },
-  warn: {
-    icon: TriangleAlert,
-    box: "border-warn/30 bg-warn/5",
-    tint: "text-warn",
-  },
+  info: { icon: Info, tint: "text-accent" },
+  tip: { icon: Lightbulb, tint: "text-ok" },
+  warn: { icon: TriangleAlert, tint: "text-warn" },
 };
 
 export function Callout({
@@ -17,13 +15,11 @@ export function Callout({
   type?: keyof typeof callouts;
   children: React.ReactNode;
 }) {
-  const { icon: Icon, box, tint } = callouts[type];
+  const { icon: Icon, tint } = callouts[type];
   return (
-    <div
-      className={`not-prose my-6 flex gap-3 rounded-xl border p-4 text-sm leading-relaxed text-mist-100 ${box}`}
-    >
-      <Icon className={`mt-0.5 size-4 shrink-0 ${tint}`} />
-      <div className="[&_a]:text-brand-light [&_a]:underline [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1 [&_code]:font-mono [&_p]:my-0 [&_p+p]:mt-2">
+    <div className="my-6 flex gap-3 rounded-lg border border-line bg-surface p-4 text-[0.9375rem] leading-relaxed">
+      <Icon className={`mt-1 size-4 shrink-0 ${tint}`} />
+      <div className="min-w-0 [&>:first-child]:mt-0 [&>:last-child]:mb-0">
         {children}
       </div>
     </div>
@@ -32,8 +28,18 @@ export function Callout({
 
 export function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="rounded-md border border-white/15 border-b-white/25 bg-ink-800 px-1.5 py-0.5 font-mono text-[0.8em] text-mist-100">
+    <kbd className="rounded border border-b-2 border-line bg-surface px-1.5 py-0.5 font-mono text-[0.8em] font-normal text-ink shadow-none">
       {children}
     </kbd>
+  );
+}
+
+/** A code block with a copy button. */
+export function Pre({ className = "", ...props }: React.ComponentProps<"pre">) {
+  return (
+    <div className="group relative">
+      <pre className={`code ${className}`} {...props} />
+      <CopyButton className="absolute top-2 right-2 bg-surface opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />
+    </div>
   );
 }

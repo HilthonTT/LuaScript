@@ -1,4 +1,7 @@
-export const metadata = { title: "Jobs & channels" };
+export const metadata = {
+  title: "Jobs & channels",
+  description: "Priority job queues with retries and delays, and Go-backed channels, from require(\"queue\").",
+};
 
 # Jobs & channels
 
@@ -280,7 +283,7 @@ false	channels.lsc:19: channel:send: send on closed channel
 
 | Method | Returns | Description |
 | ------ | ------- | ----------- |
-| `ch:send(v [, timeout_ms])` | `true` \| `false, "timeout"` | Blocks until there's room or the timeout expires. Raises on a closed channel. `v` can't be `nil`, so send `false` or a sentinel instead. |
+| `ch:send(v [, timeout_ms])` | `true` \| `false, "timeout"` | Blocks until there's room or the timeout expires. Raises on a closed channel, or when no timeout is given and nothing can make room. `v` can't be `nil`, so send `false` or a sentinel instead. |
 | `ch:try_send(v)` | `true` \| `false, "full"\|"closed"` | Sends only if it can happen right away. Never raises on a closed channel. |
 | `ch:receive([timeout_ms])` | `v, true` \| `nil, false, "timeout"\|"closed"` | Blocks until a value arrives, the timeout expires, or the channel is closed and drained. |
 | `ch:try_receive()` | same as `receive` | Receives only if a value is already waiting. |
@@ -294,7 +297,7 @@ A receive that times out doesn't raise. It returns `nil, false, "timeout"`, so a
 
 ### Buffered vs unbuffered
 
-An unbuffered channel hands a value over only when a sender and a receiver meet. Since all your Lua code runs on one goroutine, nothing can be waiting on the other end of a send you make from Lua, so the send can only time out (or block forever without a timeout):
+An unbuffered channel hands a value over only when a sender and a receiver meet. Since all your Lua code runs on one goroutine, nothing can be waiting on the other end of a send you make from Lua, so the send can only time out. Without a timeout it raises a `deadlock` error, as does any other wait that nothing can end:
 
 ```luascript
 local queue = require("queue")

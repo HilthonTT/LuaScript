@@ -1,4 +1,7 @@
-export const metadata = { title: "Core library" };
+export const metadata = {
+  title: "Core library",
+  description: "Reference for the core library: globals, string, table, math, os, io, utf8 and coroutine.",
+};
 
 # Core library
 
@@ -306,7 +309,7 @@ See [`12_math_module.lsc`](https://github.com/HilthonTT/LuaScript/blob/main/exam
 | `coroutine.wrap(f)` | A function that resumes the coroutine on each call. Errors propagate. |
 | `coroutine.running()` | The running coroutine, plus `true` if it's the main one. On the main thread that is the main coroutine object, never `nil`. |
 | `coroutine.isyieldable()` | Whether the running code can yield. |
-| `coroutine.close(co)` | Close a suspended or dead coroutine. Returns `true`, or `false, err` if it died with an error. |
+| `coroutine.close(co)` | Close a suspended or dead coroutine. Returns `true`, or `false, err` if it died with an error or its cleanup raised one. |
 
 ```luascript
 local gen = coroutine.wrap(function()
@@ -354,7 +357,7 @@ luascript: Type "string | nil" could not be converted into "number" at line 1
 | `os.difftime(t2, t1)` | Seconds from `t1` to `t2`. |
 | `os.getenv(name)` | An environment variable, or `nil`. |
 | `os.execute([cmd])` | Run a shell command: `ok, "exit", code`. |
-| `os.exit([code])` | Terminate immediately. `defer` blocks don't run. |
+| `os.exit([code])` | Terminate immediately with a numeric status; `true` (the default) means 0 and `false` means 1. `defer` blocks don't run. |
 | `os.remove(path)` / `os.rename(from, to)` | Delete or move a file. `true` or `nil, err`. |
 | `os.tmpname()` | A path for a temporary file (not created). |
 | `os.setlocale([locale])` | Present for compatibility. Reports the current setting only. |

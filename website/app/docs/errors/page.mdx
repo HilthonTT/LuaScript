@@ -1,4 +1,7 @@
-export const metadata = { title: "Errors, try & defer" };
+export const metadata = {
+  title: "Errors, try & defer",
+  description: "error and pcall, try/catch/throw, defer, to-be-closed variables and stack tracebacks.",
+};
 
 # Errors, try & defer
 
@@ -266,11 +269,11 @@ outer cleanup
 false	fail
 ```
 
-`defer` takes exactly one call expression: `defer cleanup(args)` or `defer obj:method(args)`. To defer several statements, defer an immediately-invoked function: `defer (function() ... end)()`.
+`defer` takes exactly one call expression: `defer cleanup(args)` or `defer obj:method(args)`. To defer several statements, defer an immediately-invoked function: `defer (function() ... end)()`. If a deferred call raises, the remaining ones still run. They also run when a coroutine dies or is closed.
 
 ## To-be-closed variables
 
-A local declared with the Lua 5.4 `<close>` attribute is closed when its block is left, whether by falling off the end, `break`, `continue`, `return`, or an error. Closing calls the value's `__close` metamethod with the value and the error object (`nil` on a normal exit). Variables close in reverse declaration order.
+A local declared with the Lua 5.4 `<close>` attribute is closed when its block is left, whether by falling off the end, `break`, `continue`, `return`, or an error. Closing calls the value's `__close` metamethod with the value and the error object (`nil` on a normal exit). Variables close in reverse declaration order. If a `__close` raises, its error replaces the original one, as in Lua 5.4.
 
 ```luascript title="close.lsc"
 local function openResource(name)

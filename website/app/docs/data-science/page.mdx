@@ -1,4 +1,7 @@
-export const metadata = { title: "Data Science" };
+export const metadata = {
+  title: "Data Science",
+  description: "N-dimensional arrays, dataframes, CSV, statistics, linear algebra, machine learning and plots.",
+};
 
 # Data Science
 
@@ -221,13 +224,13 @@ alan,110
 | `dataframe.from_csv(path)` | Read a CSV file; the header line names the columns and numeric-looking columns become numbers |
 | `df:col(name)`, `df:row(i)`, `df:rows()` | One column as an array, one row (or all rows) as records |
 | `df:select(names)`, `df:drop(names)` | Keep or remove columns; pass the names as a table |
-| `df:rename(mapping)` | Rename columns from an old-name to new-name table |
+| `df:rename(mapping)` | Rename columns from an old-name to new-name table; raises if two columns would share a name |
 | `df:filter(fn)`, `df:with_column(name, fn)` | Keep rows where `fn(row)` is truthy; add a computed column |
 | `df:sort(name [, descending])` | Order rows by one column |
 | `df:group_by(name, aggs)` | Group and aggregate |
 | `df:head([n])`, `df:tail([n])` | First or last `n` rows (default 5) |
 | `df:shape()`, `df:columns()`, `df:describe()` | Row and column counts, column names, summary statistics |
-| `df:to_csv([path])` | Write to a file, or return CSV text when called with no path |
+| `df:to_csv([path])` | Write to a file, or return CSV text when called with no path. Missing values become empty fields |
 
 ## csv
 
@@ -258,7 +261,7 @@ Grace,40
 | Function | Description |
 | --- | --- |
 | `csv.parse(text [, opts])` | Parse CSV text in memory |
-| `csv.stringify(rows [, opts])` | Render rows or records as CSV text; `columns` fixes the column order |
+| `csv.stringify(rows [, opts])` | Render rows or records as CSV text; `columns` fixes the column order. Missing fields are written empty |
 | `csv.read(path [, opts])` | Read a CSV file |
 | `csv.write(path, rows [, opts])` | Write a CSV file |
 

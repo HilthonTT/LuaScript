@@ -1,4 +1,7 @@
-export const metadata = { title: "Coroutines" };
+export const metadata = {
+  title: "Coroutines",
+  description: "Suspend and resume functions to write producers, iterators and state machines.",
+};
 
 # Coroutines
 
@@ -13,7 +16,7 @@ Coroutines are **cooperative**: exactly one runs at a time, and control changes 
 | `coroutine.yield(...)`          | Suspend the running coroutine, handing values to `resume`        |
 | `coroutine.status(co)`          | `"suspended"`, `"running"`, `"normal"` or `"dead"`               |
 | `coroutine.wrap(f)`             | Make a coroutine and return a function that resumes it           |
-| `coroutine.close(co)`           | Abandon a suspended coroutine; reports the error a dead one died with |
+| `coroutine.close(co)`           | Abandon a suspended coroutine; reports the error a dead one died with, or one raised by its cleanup |
 | `coroutine.running()`           | The current coroutine, plus whether it is the main one           |
 | `coroutine.isyieldable()`       | Whether a `yield` here would be legal                            |
 
@@ -229,7 +232,7 @@ Yielding outside any coroutine is an error: `attempt to yield from outside a cor
 
 ## close
 
-`coroutine.close(co)` releases a suspended coroutine without running the rest of its body. Use it when you abandon a producer part-way through.
+`coroutine.close(co)` releases a suspended coroutine without running the rest of its body. Its `<close>` variables and `defer` calls do run, and an error in one of them comes back as `false, err`. Use it when you abandon a producer part-way through.
 
 ```luascript
 local abandoned = coroutine.create(function()

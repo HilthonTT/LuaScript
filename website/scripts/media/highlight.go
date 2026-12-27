@@ -92,7 +92,7 @@ func highlight(src string) []Span {
 			c := cText
 			switch {
 			case keywords[word]:
-				c = cPurple
+				c = cKeyword
 			case constants[word]:
 				c = cOrange
 			case primitives[word] && (prevSig == ":" || prevSig == "|" || prevSig == "{" || prevSig == "(" || prevSig == ","):
@@ -119,7 +119,7 @@ func highlight(src string) []Span {
 		default:
 			c := cDim
 			if strings.ContainsRune("+-*/%^#=<>~|&?.", r) {
-				c = cMagenta
+				c = cKeyword
 			}
 			if r == ':' || r == ',' || r == '.' {
 				c = cDim

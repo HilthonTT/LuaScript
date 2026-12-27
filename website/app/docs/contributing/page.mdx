@@ -1,4 +1,7 @@
-export const metadata = { title: "Contributing" };
+export const metadata = {
+  title: "Contributing",
+  description: "Setting up the repository, running the checks, and recipes for common changes.",
+};
 
 # Contributing
 
@@ -158,15 +161,14 @@ A few entries in `nativeRegistrars` are not `require()` targets. `enumrt`, `stru
 
 ## Adding an opcode
 
-An opcode touches three files:
+An opcode touches two files:
 
 | File | Change |
 | --- | --- |
-| `internal/compiler/bytecode/instruction.go` | Add the constant and its entry in `InstructionNameTable`. |
-| `internal/compiler/bytecode/serialize.go` | Teach `rebuildParams` to reconstruct its parameters on load. |
+| `internal/compiler/bytecode/instruction.go` | Add the constant, its entry in `InstructionNameTable` and its operands in `operandsOf`. |
 | `internal/vm/dispatch.go` | Implement it in the dispatch loop. |
 
-Don't skip `rebuildParams`. `luascript build` round-trips bytecode through the serializer, so an opcode missing there works everywhere except in bundled binaries. The serialized header embeds the instruction count, so adding or renumbering opcodes invalidates cached chunks automatically. Then update the bytecode tests that assert the sequences your new opcode appears in.
+Get `operandsOf` right. `luascript build` round-trips bytecode through the serializer, which relies on it, so an opcode with wrong operands works everywhere except in bundled binaries. The serialized header embeds the instruction count, so adding or renumbering opcodes invalidates cached chunks automatically. Then update the bytecode tests that assert the sequences your new opcode appears in.
 
 ## Changing the language surface
 

@@ -18,6 +18,9 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
+// cTile is the logo's background, as in public/logo.svg.
+var cTile = rgb(0x2f55d4)
+
 func savePNG(img image.Image, path string) {
 	f, err := os.Create(path)
 	check(err)
@@ -46,38 +49,23 @@ func renderLogos() {
 	}{{"logo.png", 512}, {"apple-touch-icon.png", 180}} {
 		img := image.NewRGBA(image.Rect(0, 0, s.size, s.size))
 		if s.name == "apple-touch-icon.png" {
-			// iOS does not honor transparency: put the mark on ink.
-			draw.Draw(img, img.Bounds(), image.NewUniform(rgb(0x0b0912)), image.Point{}, draw.Src)
-			pad := s.size / 8
-			rasterSVG(svg, img, image.Rect(pad, pad, s.size-pad, s.size-pad))
-		} else {
-			rasterSVG(svg, img, img.Bounds())
+			// iOS fills transparent corners with black: use the tile color.
+			draw.Draw(img, img.Bounds(), image.NewUniform(cTile), image.Point{}, draw.Src)
 		}
+		rasterSVG(svg, img, img.Bounds())
 		savePNG(img, filepath.Join(outDir, s.name))
 	}
 
 	// Social card.
 	const W, H = 1200, 630
 	card := image.NewRGBA(image.Rect(0, 0, W, H))
-	for y := 0; y < H; y++ {
-		for x := 0; x < W; x++ {
-			// A soft violet glow in the upper left over near-black ink.
-			dx, dy := float64(x-260)/900, float64(y-200)/600
-			t := 1 - (dx*dx + dy*dy)
-			if t < 0 {
-				t = 0
-			}
-			card.SetRGBA(x, y, blend(rgb(0x07060b), rgb(0x2a1660), t*t*0.9))
-		}
-	}
-	rasterSVG(svg, card, image.Rect(110, 175, 390, 455))
+	fillRect(card, card.Bounds(), rgb(0x0f1218))
+	rasterSVG(svg, card, image.Rect(110, 195, 350, 435))
 	title := face(gobold.TTF, 104)
 	sub := face(goregular.TTF, 34)
-	text(card, title, 440, 300, "Lua", rgb(0xf7f7fb))
-	adv := font.MeasureString(title, "Lua").Ceil()
-	text(card, title, 440+adv, 300, "Script", rgb(0xb79cff))
-	text(card, sub, 446, 365, "Lua 5.4 with gradual types,", rgb(0xcfcbe0))
-	text(card, sub, 446, 412, "compiled to a fast stack VM in Go.", rgb(0xcfcbe0))
+	text(card, title, 420, 300, "LuaScript", cText)
+	text(card, sub, 424, 368, "Lua 5.4 with gradual types,", cDim)
+	text(card, sub, 424, 414, "compiled to bytecode for a VM in Go.", cDim)
 	savePNG(card, filepath.Join(outDir, "og.png"))
 }
 
