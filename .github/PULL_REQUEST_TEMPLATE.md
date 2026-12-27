@@ -19,7 +19,7 @@ Fixes #
 - [ ] REPL
 - [ ] Tooling (`fmt` / `build` / `analyze` / `profile` / `doc`)
 - [ ] Docs registry (`internal/docs`)
-- [ ] Editor client (`client/`)
+- [ ] Editor client (`editors/vscode/`)
 - [ ] CI / build / repo chores
 
 ## Language surface

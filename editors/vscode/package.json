@@ -7,7 +7,8 @@
   "license": "ISC",
   "repository": {
     "type": "git",
-    "url": "https://github.com/hilthontt/luascript"
+    "url": "https://github.com/hilthontt/luascript",
+    "directory": "editors/vscode"
   },
   "engines": {
     "vscode": "^1.105.0"
@@ -58,11 +59,11 @@
     "vscode:prepublish": "bun run build:server && bun run compile"
   },
   "dependencies": {
-    "vscode-languageclient": "^10.1.2"
+    "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
-    "@types/vscode": "^1.105.0",
-    "typescript": "^7.0.2"
+    "@types/node": "^22.20.8",
+    "@types/vscode": "~1.105.0",
+    "typescript": "^7.1.2"
   }
 }

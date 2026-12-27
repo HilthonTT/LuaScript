@@ -5,12 +5,12 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const clientDir = join(dirname(fileURLToPath(import.meta.url)), "..");
+const extensionDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const exe = process.platform === "win32" ? "luascript.exe" : "luascript";
 const out = join("bin", exe);
 
-const result = spawnSync("go", ["build", "-o", out, "../cmd/luascript"], {
-  cwd: clientDir,
+const result = spawnSync("go", ["build", "-o", out, "../../cmd/luascript"], {
+  cwd: extensionDir,
   stdio: "inherit",
 });
 if (result.error) {

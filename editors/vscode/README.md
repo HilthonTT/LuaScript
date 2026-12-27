@@ -7,8 +7,8 @@ diagnostics, hover, completion, document symbols, and formatting — powered by 
 ## Architecture
 
 ```
-VS Code  ──stdio (JSON-RPC)──►  luascript lsp   (Go binary, ../cmd/luascript)
-  extension.ts (client)              server.go
+VS Code  ──stdio (JSON-RPC)──►  luascript lsp   (Go binary, ../../cmd/luascript)
+  extension.ts (client)              internal/lsp
 ```
 
 The extension is a thin **client**: it launches the server binary and forwards

@@ -79,9 +79,9 @@ updates:
         patterns:
           - "*"
 
-  # The VS Code extension / language client under client/.
+  # The VS Code extension / language client under editors/vscode/.
   - package-ecosystem: npm
-    directory: "/client"
+    directory: "/editors/vscode"
     schedule:
       interval: weekly
       day: monday
@@ -96,3 +96,9 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # These follow engines.vscode in package.json: the API version it names
+      # and the Node.js release that VS Code version runs on.
+      - dependency-name: "@types/vscode"
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]

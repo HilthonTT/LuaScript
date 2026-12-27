@@ -44,7 +44,7 @@ go.work.sum
 # .vscode/
 CLAUDE.md
 
-client/node_modules/
+editors/vscode/node_modules/
 # Output written by examples/48_plot_module.lsc
 # Scratch charts written by examples/48_plot_module.lsc. They land in the
 # working directory, which is the repo root for the documented invocation.
