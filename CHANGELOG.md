@@ -4,6 +4,70 @@ All notable changes to LuaScript are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Behavior changes
+
+- `require("math")`'s `max`, `min`, `floor` and `ceil` keep integers, so
+  `max(3, 9)` is `9` instead of `9.0`.
+- An error raised by a `__close` handler replaces the original error, as in
+  Lua 5.4.
+- `goto` into the scope of a `local`, and a label repeated in an enclosing
+  block, are compile errors.
+- `table.insert`, `remove`, `sort` and `concat`, `ipairs` and global access
+  honor metamethods.
+- A `queue` channel wait that nothing can end raises `deadlock` instead of
+  killing the process.
+- `http` drops `Authorization` and `Cookie` when a redirect leaves the original
+  scheme, host or port, and keeps a client's credentials on its `base_url`.
+- `httpserver` answers a failed handler with a plain 500. The error text goes to
+  stderr.
+- Missing values in CSV output are empty fields instead of `nil`.
+- `df:rename` raises if two columns would get the same name.
+- `luascript pkg` rejects package names and sources with path or control
+  characters.
+
+### Fixed
+
+- **Compiler:** hex literals wrap, `1.` and `1.e2` parse, strings keep invalid
+  UTF-8 bytes, `match` works as a field name, and errors after a multi-line
+  string report the right line.
+- **Type checker:** a trailing call supplies all its values, `p?.q.r` short-circuits
+  the whole chain, and a callback may take fewer parameters than its type.
+- **VM:** `defer` runs in coroutines that die or are closed, and after another
+  `defer` fails. The closing value of a generic `for` is closed. Clearing a table
+  while iterating it is safe. About twenty library functions match Lua 5.4 in
+  edge cases.
+- **Formatter:** `luascript fmt` keeps comments in place and no longer changes
+  long-bracket strings, parenthesized function types or negative `match` arms.
+- **Native modules:** hostile shapes, shifts, cyclic tables and huge plot values
+  raise errors instead of crashing or hanging. Many smaller fixes in `io`, `os`,
+  `time`, `json`, `db`, `dataframe`, `ml` and `classification`.
+- **Package manager:** a failed fetch keeps the installed copy, and editing a
+  dependency's ref in the manifest takes effect.
+- **Language server:** positions are UTF-16, CRLF documents format cleanly,
+  diagnostics clear on close, and malformed messages no longer end the session.
+
+### Security
+
+- A series color passed to `plot` could inject markup into the SVG.
+- `plugin` no longer falls back to a shared temporary directory.
+
+### Changed
+
+- The language server is about 1,000 lines instead of 10,900.
+- The VS Code extension moved from `client/` to `editors/vscode/` and uses the
+  same grammar as the website.
+- New logo and a redesigned documentation site with light and dark themes.
+
+### Dependencies
+
+- Go: `fyne.io/fyne/v2` 2.8.5, `golang.org/x/crypto` 0.62.0,
+  `github.com/mattn/go-sqlite3` 1.14.55, `github.com/godbus/dbus/v5` 5.2.4, which
+  fixes the `luascript_ui` build on Windows.
+- Website: Next.js 16.5.3, Shiki 4.8.2, TypeScript 7.1.2.
+- VS Code extension: `vscode-languageclient` 12.0.0.
+
 ## [3.1.0] - 2026-11-27
 
 A hardening release. Scripts can no longer crash, hang or exhaust the memory of

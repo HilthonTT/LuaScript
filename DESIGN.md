@@ -217,7 +217,7 @@ channels), and `pcall`/`error` unwinding. Performance-sensitive pieces: a
 `*Closure` and `*GoFunc` are runtime-tracked. Cast raw Go `int`, `FileMode`,
 `rune`, etc. to `int64` at the boundary. Argument helpers live in
 `vm/stdlib_args.go` (`NumArg`/`IntArg`/`FloatArg`/`StringArg`, `TableArg`,
-`ClosureArg`, `CoroutineArg`, `AnyArg`, `NilOrTableArg`, `TableOrStringArg`,
+`CoroutineArg`, `AnyArg`, `NilOrTableArg`, `TableOrStringArg`,
 `OptString`, `OptInt`) — prefer these over hand-rolled panics.
 
 **`__tostring` is honoured** by `tostring`, `print`, `io.write`,
@@ -285,13 +285,13 @@ would repeat what the message's own prefix already said.
 
 **Chunk names are stamped at load, not compile.** `InstructionSet.SetSource`
 walks a chunk and its nested protos, and is called by whoever read the chunk:
-`repl.RunFile`, `require`, `loadfile`, `load` (honouring its chunkname argument
+`repl.ExecFile`, `require`, `loadfile`, `load` (honouring its chunkname argument
 and Lua's `=`/`@` sigils), and `luascript profile`. It deliberately does not run
 in the generator and is not serialized, because the bytecode cache is keyed on
 *content*: one cached chunk may legitimately be loaded from two paths. A chunk
 nobody stamped reports as `script`. The main script keeps the path as typed on
 the command line, but a `require`d module is stamped with the path `searchpath`
-resolved — normally absolute, because `repl.RunFile` prepends the script's own
+resolved — normally absolute, because `repl.ExecFile` prepends the script's own
 directory to `package.path` as an absolute path (`VM.AddScriptDir`).
 
 Captures are bounded: `Traceback` keeps the innermost 10 and outermost 11
@@ -477,12 +477,13 @@ package, not a Lua module.
 
 `bytecode/serialize.go` provides `SerializeChunk` / `DeserializeChunk` (magic
 `LSCB`, `SerialVersion`). It round-trips the main `InstructionSet` plus nested
-`Protos`; `Params` are reconstructed from the typed fields on load (the inverse
-of `encodeParams`), so the disassembler works on deserialized chunks. The header
+`Protos`; `Params` are reconstructed from the typed fields on load by
+`decodeParams`, the inverse of `encodeParams`. Both follow the `operandsOf`
+table, so the disassembler works on deserialized chunks. The header
 embeds `InstructionCount`, so **renumbering opcodes invalidates old chunks even
 without a `SerialVersion` bump**.
 
-`internal/compiler/bccache/` is the on-disk compile cache, used by `RunFile`,
+`internal/compiler/bccache/` is the on-disk compile cache, used by `ExecFile`,
 `require` and `loadfile` — but **not** by the REPL, `load()` strings, `-dis`, or
 bundled executables. Entries live under
 `os.UserCacheDir()/luascript/bytecode/<sha256>.lscb`, keyed by source +
@@ -521,7 +522,7 @@ so every consumer shares it:
 - `luascript doc` / `man` (`cmd/luascript/doc.go`) — pages, entries, index,
   apropos (`-k`), `-all`.
 - The REPL's `doc <topic>` command (`repl.docCommand` / `printDoc`).
-- `internal/lsp/server/builtins.go` derives **all** completion and hover from
+- `internal/lsp/builtins.go` derives **all** completion and hover from
   it, keeping no table of its own — so a new entry here reaches the editor too.
 
 **Drift is checked, not assumed.** `luascript doc -audit` (and
@@ -540,17 +541,17 @@ exempt — their methods live on constructed values that reflection cannot reach
 | `internal/repl/` | Readline-driven REPL, history, continuation prompts; type errors get a `type-error:` prefix |
 | `internal/formatter/` | `luascript fmt`; trivia-preserving via `trivia.go` |
 | `internal/compiler/analyze/` | Pass-registry static analyzer; read-only, re-parses source, has its own walker |
-| `internal/lsp/` | Language server (`luascript lsp`) — `protocol`, `jsonrpc2`, `uri`, `server/` |
+| `internal/lsp/` | Language server (`luascript lsp`): stdio framing, the protocol types it uses, and the handlers |
 | `internal/pkgmanager/` | `luascript pkg` — manifest, lockfile, fetch |
 | `internal/compiler/debug/` | pprof Start/Stop wrappers behind `luascript profile` |
 | `internal/gctune/` | GC knobs behind `-gc-percent` / `-mem-limit` |
 | `internal/bonsai/` | ASCII bonsai side mode (cbonsai/gobonsai fork), unrelated to the runtime |
 
-`internal/lsp/protocol`, `internal/lsp/jsonrpc2` and `internal/lsp/uri` are
-adapted from gopls and intentionally keep the **complete** protocol binding,
-including the client-side half the server does not call. Reachability tools
-report much of it as unused; that is expected and is not dead code to prune —
-trimming it would fragment the binding and make re-syncing upstream harder.
+`internal/lsp/wire.go` and `protocol.go` are adapted from gopls and carry its
+BSD-3-Clause notice. They declare only the messages the server handles: when you
+add a capability, add its types there rather than importing a full binding.
+Messages are handled one at a time, in order, by a single goroutine, and
+positions are UTF-16 offsets as the protocol requires.
 
 `internal/bonsai/` uses tcell v3 (`<-sc.EventQ()` / `Get(x,y)`) and a per-`Run`
 RNG so `-seed` is deterministic. Its alt-screen path cannot be verified
@@ -577,17 +578,14 @@ programmatically; use `-bonsai-print` for non-interactive runs.
 │   ├── bonsai/        ASCII bonsai side mode
 │   ├── gctune/        GC tuning helpers
 │   └── version/       version string
-├── client/            VS Code extension (TypeScript)
+├── editors/vscode/    VS Code extension (TypeScript)
 ├── examples/          runnable .lsc programs that double as tutorials
 ├── scripts/           build-pgo.sh, benchmark.rb
 └── assets/            logo and static assets
 ```
 
 > **Note:** the repository is `LuaScript` but the Go module path is
-> `github.com/hilthontt/luascript/v3`. A sed-rename artifact survives in the
-> `scripts/build-pgo.sh` header (`.lsc profile` for `luascript profile`). The
-> module path, package names, env vars and build tags are the authoritative
-> current names.
+> `github.com/hilthontt/luascript/v3`.
 
 ## Testing and verification
 

@@ -84,7 +84,7 @@ Quick map:
 | `internal/vm/` | stack VM, values, metatables, coroutines, Lua stdlib |
 | `internal/native/stdlib/` | requireable native modules |
 | `internal/docs/` | single source of truth for stdlib documentation |
-| `internal/lsp/`, `client/` | language server and VS Code extension |
+| `internal/lsp/`, `editors/vscode/` | language server and VS Code extension |
 | `examples/` | `.lsc` sample programs |
 
 ## Adding things

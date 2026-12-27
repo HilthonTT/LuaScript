@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-LuaScript is pre-1.0. Only the tip of `main` receives security fixes; there are
-no maintained release branches yet.
+Only the latest release and the tip of `main` receive security fixes; there are
+no maintained release branches.
 
 | Version | Supported |
 | ------- | --------- |

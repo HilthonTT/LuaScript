@@ -174,7 +174,7 @@ print("=== the metamethod catalogue ===")
 -- Bitwise     __band __bor __bxor __bnot __shl __shr
 -- Comparison  __eq __lt __le
 -- Other       __index __newindex __call __tostring __len __concat
---             __close __gc __mode __name __metatable
+--             __close __mode __name __metatable
 --
 -- `__metatable` hides the real one from getmetatable and blocks
 -- setmetatable — that is how `enum` protects itself (see 29_enums.lsc).
