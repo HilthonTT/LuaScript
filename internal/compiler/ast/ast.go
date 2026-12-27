@@ -14,19 +14,20 @@ func (b *BaseNode) Line() int {
 	return b.Token.Line
 }
 
-type node interface {
+// Node is any statement, expression or type.
+type Node interface {
 	TokenLiteral() string
 	String() string
 	Line() int
 }
 
 type Statement interface {
-	node
+	Node
 	statementNode()
 }
 
 type Expression interface {
-	node
+	Node
 	expressionNode()
 }
 

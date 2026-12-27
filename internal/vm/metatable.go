@@ -51,138 +51,64 @@ func (v *VM) callMM(fn Value, args ...Value) Value {
 	return results[0]
 }
 
+// binaryMM calls the metamethod event of a, or else of b; ok is false if
+// neither has one.
+func (v *VM) binaryMM(a, b Value, event string) (r Value, ok bool) {
+	mm := v.getMetamethod(a, event)
+	if mm == nil {
+		mm = v.getMetamethod(b, event)
+	}
+	if mm == nil {
+		return nil, false
+	}
+	return v.callMM(mm, a, b), true
+}
+
 func (v *VM) arithMM(a, b Value, op, event string) Value {
-	switch x := a.(type) {
-	case int64:
-		if y, ok := b.(int64); ok {
-			return intArith(x, y, op)
-		}
-	case float64:
-		if y, ok := b.(float64); ok {
-			return floatArith(x, y, op)
-		}
+	if r, ok := arith(a, b, op); ok {
+		return r
 	}
-	_, _, _, aOk := ToNumber(a)
-	_, _, _, bOk := ToNumber(b)
-	if aOk && bOk {
-		return arith(a, b, op)
-	}
-	if mm := v.getMetamethod(a, event); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	if mm := v.getMetamethod(b, event); mm != nil {
-		return v.callMM(mm, a, b)
+	if r, ok := v.binaryMM(a, b, event); ok {
+		return r
 	}
 	panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(firstNonNumber(a, b))))
 }
 
-func (v *VM) arithDivMM(a, b Value) Value {
-	switch x := a.(type) {
-	case int64:
-		switch y := b.(type) {
-		case int64:
-			return float64(x) / float64(y)
-		case float64:
-			return float64(x) / y
-		}
-	case float64:
-		switch y := b.(type) {
-		case int64:
-			return x / float64(y)
-		case float64:
-			return x / y
-		}
+func (v *VM) negMM(a Value) Value {
+	i, f, isInt, ok := ToNumber(a)
+	switch {
+	case !ok:
+		return v.arithMM(a, a, "-", metaUnm)
+	case isInt:
+		return -i
 	}
-	if _, aOk := ToFloat(a); aOk {
-		if _, bOk := ToFloat(b); bOk {
-			return arithDiv(a, b)
-		}
-	}
-	if mm := v.getMetamethod(a, metaDiv); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	if mm := v.getMetamethod(b, metaDiv); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(firstNonNumber(a, b))))
+	return -f
 }
 
-func (v *VM) arithFloorDivMM(a, b Value) Value {
-	_, _, _, aOk := ToNumber(a)
-	_, _, _, bOk := ToNumber(b)
-	if aOk && bOk {
-		return arithFloorDiv(a, b)
+func (v *VM) bitwiseMM(a, b Value, op, event string) Value {
+	if r, ok := bitwise(a, b, op); ok {
+		return r
 	}
-	if mm := v.getMetamethod(a, metaIDiv); mm != nil {
-		return v.callMM(mm, a, b)
+	if r, ok := v.binaryMM(a, b, event); ok {
+		return r
 	}
-	if mm := v.getMetamethod(b, metaIDiv); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(firstNonNumber(a, b))))
-}
-
-func (v *VM) arithPowMM(a, b Value) Value {
-	if _, aOk := ToFloat(a); aOk {
-		if _, bOk := ToFloat(b); bOk {
-			return arithPow(a, b)
-		}
-	}
-	if mm := v.getMetamethod(a, metaPow); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	if mm := v.getMetamethod(b, metaPow); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(firstNonNumber(a, b))))
-}
-
-func (v *VM) arithNegMM(a Value) Value {
-	if _, _, _, ok := ToNumber(a); ok {
-		return arithNeg(a)
-	}
-	if mm := v.getMetamethod(a, metaUnm); mm != nil {
-		return v.callMM(mm, a, a)
-	}
-	panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(a)))
-}
-
-func (v *VM) bitwiseMM(a, b Value, raw func(a, b Value) Value, event string) Value {
-	if _, aOk := ToInteger(a); aOk {
-		if _, bOk := ToInteger(b); bOk {
-			return raw(a, b)
-		}
-	}
-	if mm := v.getMetamethod(a, event); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	if mm := v.getMetamethod(b, event); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	panic(Errorf("bitwise operand has no integer representation"))
+	panic(LuaError("bitwise operand has no integer representation"))
 }
 
 func (v *VM) bitNotMM(a Value) Value {
-	if _, ok := ToInteger(a); ok {
-		return bitNot(a)
+	if i, ok := ToInteger(a); ok {
+		return ^i
 	}
-	if mm := v.getMetamethod(a, metaBNot); mm != nil {
-		return v.callMM(mm, a, a)
-	}
-	panic(Errorf("bitwise operand has no integer representation"))
+	return v.bitwiseMM(a, a, "~", metaBNot)
 }
 
 func (v *VM) concatMM(a, b Value) Value {
 	aok := isStringOrNumber(a)
-	bok := isStringOrNumber(b)
-	if aok && bok {
-		return concatPair(a, b)
+	if aok && isStringOrNumber(b) {
+		return ToString(a) + ToString(b)
 	}
-	if mm := v.getMetamethod(a, metaConcat); mm != nil {
-		return v.callMM(mm, a, b)
-	}
-	if mm := v.getMetamethod(b, metaConcat); mm != nil {
-		return v.callMM(mm, a, b)
+	if r, ok := v.binaryMM(a, b, metaConcat); ok {
+		return r
 	}
 	bad := a
 	if aok {
@@ -218,80 +144,50 @@ func (v *VM) equalMM(a, b Value) bool {
 	if Equal(a, b) {
 		return true
 	}
-	ta, taOk := a.(*Table)
-	tb, tbOk := b.(*Table)
-	if !taOk || !tbOk {
+	_, aIsTable := a.(*Table)
+	_, bIsTable := b.(*Table)
+	if !aIsTable || !bIsTable {
 		return false
 	}
-	if ta == tb {
-		return true
-	}
-	if mm := v.getMetamethod(a, metaEq); mm != nil {
-		return IsTruthy(v.callMM(mm, a, b))
-	}
-	if mm := v.getMetamethod(b, metaEq); mm != nil {
-		return IsTruthy(v.callMM(mm, a, b))
-	}
-	return false
+	r, ok := v.binaryMM(a, b, metaEq)
+	return ok && IsTruthy(r)
 }
 
 func (v *VM) lessMM(a, b Value) bool {
-	if isOrderable(a, b) {
-		return less(a, b)
+	if c, ordered, ok := compare(a, b); ok {
+		return ordered && c < 0
 	}
-	if mm := v.getMetamethod(a, metaLt); mm != nil {
-		return IsTruthy(v.callMM(mm, a, b))
-	}
-	if mm := v.getMetamethod(b, metaLt); mm != nil {
-		return IsTruthy(v.callMM(mm, a, b))
-	}
-	panic(Errorf("attempt to compare %s with %s", TypeName(a), TypeName(b)))
+	return v.compareMM(a, b, metaLt)
 }
 
 func (v *VM) lessOrEqualMM(a, b Value) bool {
-	if isOrderable(a, b) {
-		return lessOrEqual(a, b)
+	if c, ordered, ok := compare(a, b); ok {
+		return ordered && c <= 0
 	}
-	if mm := v.getMetamethod(a, metaLe); mm != nil {
-		return IsTruthy(v.callMM(mm, a, b))
-	}
-	if mm := v.getMetamethod(b, metaLe); mm != nil {
-		return IsTruthy(v.callMM(mm, a, b))
-	}
-	panic(Errorf("attempt to compare %s with %s", TypeName(a), TypeName(b)))
+	return v.compareMM(a, b, metaLe)
 }
 
-func isOrderable(a, b Value) bool {
-	switch a.(type) {
-	case int64, float64:
-		switch b.(type) {
-		case int64, float64:
-			return true
-		}
-	case string:
-		_, ok := b.(string)
-		return ok
+func (v *VM) compareMM(a, b Value, event string) bool {
+	r, ok := v.binaryMM(a, b, event)
+	if !ok {
+		panic(compareError(a, b))
 	}
-	return false
+	return IsTruthy(r)
 }
 
 func (v *VM) indexMM(obj, key Value) Value {
 	if t, ok := obj.(*Table); ok {
-		raw := t.Get(key)
-		if raw != nil {
+		if raw := t.Get(key); raw != nil || t.metatable == nil {
 			return raw
 		}
-		mm := v.getMetamethod(obj, metaIndex)
-		if mm == nil {
-			return nil
-		}
+	}
+	if mm := v.getMetamethod(obj, metaIndex); mm != nil {
 		return v.indexViaMetamethod(obj, key, mm)
 	}
-	mm := v.getMetamethod(obj, metaIndex)
-	if mm == nil {
-		panic(Errorf("attempt to index a %s value", TypeName(obj)))
+	if _, ok := obj.(*Table); ok {
+		return nil
 	}
-	return v.indexViaMetamethod(obj, key, mm)
+	panic(Errorf("attempt to index a %s value", TypeName(obj)))
 }
 
 const maxMetaChain = 2000

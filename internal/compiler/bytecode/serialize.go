@@ -250,26 +250,8 @@ func deserializeInstruction(r *bufio.Reader) (*Instruction, error) {
 	default:
 		return nil, fmt.Errorf("bytecode: unknown boxed-value tag %d", tag)
 	}
-	ins.Params = rebuildParams(ins)
+	ins.decodeParams()
 	return ins, nil
-}
-
-func rebuildParams(ins *Instruction) []any {
-	switch ins.Opcode {
-	case LoadInt, LoadFloat, LoadString:
-		return []any{ins.BoxedAny}
-	case GetGlobal, SetGlobal, GetField, SetField, Self:
-		return []any{ins.StrA}
-	case LoadNil, LoadVararg, Pop, Concat, Return, EndTry, CloseTBC,
-		Closure, GetLocal, SetLocal, GetUpvalue, SetUpvalue, CloseUpvalues,
-		Jump, JumpIfFalse, JumpIfTrue, JumpIfFalseKeep, JumpIfTrueKeep, JumpIfNil, Try:
-		return []any{int(ins.A)}
-	case MarkTBC:
-		return []any{int(ins.A), ins.StrA}
-	case NewTable, SetList, Call, TForCall, ForPrep, ForLoop, TForLoop:
-		return []any{int(ins.A), int(ins.B)}
-	}
-	return nil
 }
 
 func writeUvarint(w *bufio.Writer, v uint64) {

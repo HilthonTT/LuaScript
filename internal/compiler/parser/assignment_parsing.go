@@ -119,13 +119,11 @@ func (p *Parser) parseAssignmentStatement(tok token.Token, first ast.Expression)
 		}
 		targets = append(targets, nxt)
 	}
-	if !p.curTokenIs(token.Assign) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "",
-			"expected '=' after assignment targets, got "+describeToken(p.curToken),
-			"syntax: `a, b, c = expr1, expr2, expr3`")
+	if !p.takeOr(token.Assign, "",
+		"expected '=' after assignment targets",
+		"syntax: `a, b, c = expr1, expr2, expr3`") {
 		return nil
 	}
-	p.nextToken()
 	values := p.parseExpressionList()
 	return &ast.AssignStatement{
 		BaseNode: baseAt(tok),

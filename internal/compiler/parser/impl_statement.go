@@ -15,8 +15,8 @@ func (p *Parser) parseImplStatement() ast.Statement {
 	p.nextToken()
 
 	if !p.curTokenIs(token.Ident) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "impl",
-			"expected a name after 'impl', got "+describeToken(p.curToken),
+		p.unexpected("impl",
+			"expected a name after 'impl'",
 			"syntax: "+implSyntax)
 		return nil
 	}
@@ -49,8 +49,8 @@ func (p *Parser) parseImplStatement() ast.Statement {
 		fnTok := p.curToken
 		p.nextToken()
 		if !p.curTokenIsFieldName() {
-			p.errorAt(p.curToken, errors.UnexpectedTokenError, "impl",
-				"expected a member name, got "+describeToken(p.curToken),
+			p.unexpected("impl",
+				"expected a member name",
 				"syntax: "+implSyntax)
 			return nil
 		}

@@ -112,20 +112,11 @@ func (v *VM) forLoop(f *CallFrame, baseSlot, target int) {
 	l, _ := ToInteger(limit)
 	s, _ := ToInteger(step)
 	ni := i + s
-	if s > 0 {
-		if ni >= i && ni <= l {
-			nv := internInt(ni)
-			*v.localAt(f, baseSlot) = nv
-			*v.localAt(f, baseSlot+3) = nv
-			f.IP = target
-		}
-	} else {
-		if ni <= i && ni >= l {
-			nv := internInt(ni)
-			*v.localAt(f, baseSlot) = nv
-			*v.localAt(f, baseSlot+3) = nv
-			f.IP = target
-		}
+	if (s > 0 && ni >= i && ni <= l) || (s < 0 && ni <= i && ni >= l) {
+		nv := internInt(ni)
+		*v.localAt(f, baseSlot) = nv
+		*v.localAt(f, baseSlot+3) = nv
+		f.IP = target
 	}
 }
 

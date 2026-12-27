@@ -3,13 +3,7 @@ package typecheck
 import "github.com/hilthontt/luascript/v3/internal/compiler/ast"
 
 func (c *checker) blockTerminates(b *ast.Block) bool {
-	if b == nil {
-		return false
-	}
-	if blockContainsGoto(b) {
-		return false
-	}
-	return c.blockTerminatesNoGoto(b)
+	return b != nil && !containsGoto(b) && c.blockTerminatesNoGoto(b)
 }
 
 func (c *checker) blockTerminatesNoGoto(b *ast.Block) bool {
@@ -57,88 +51,26 @@ func (c *checker) isErrorCall(e ast.Expression) bool {
 	return ok && fn.Name == "error" && c.builtinInScope("error")
 }
 
-func blockContainsGoto(b *ast.Block) bool {
-	if b == nil {
-		return false
-	}
-	for _, s := range b.Statements {
-		if statementContainsGoto(s) {
-			return true
-		}
-	}
-	return false
-}
-
-func statementContainsGoto(s ast.Statement) bool {
-	switch n := s.(type) {
-	case *ast.GotoStatement:
+func containsGoto(s ast.Statement) bool {
+	if _, ok := s.(*ast.GotoStatement); ok {
 		return true
-	case *ast.DoStatement:
-		return blockContainsGoto(n.Body)
-	case *ast.WhileStatement:
-		return blockContainsGoto(n.Body)
-	case *ast.RepeatStatement:
-		return blockContainsGoto(n.Body)
-	case *ast.NumericForStatement:
-		return blockContainsGoto(n.Body)
-	case *ast.GenericForStatement:
-		return blockContainsGoto(n.Body)
-	case *ast.MatchStatement:
-		for i := range n.Arms {
-			if statementContainsGoto(n.Arms[i].Body) {
-				return true
-			}
-		}
-		return false
-	case *ast.TryCatchStatement:
-		return blockContainsGoto(n.Try) || blockContainsGoto(n.Catch)
-	case *ast.IfStatement:
-		for _, cl := range n.Clauses {
-			if blockContainsGoto(cl.Body) {
-				return true
-			}
-		}
-		return blockContainsGoto(n.Else)
 	}
-	return false
+	found := false
+	ast.Children(s, nil, func(child ast.Statement) { found = found || containsGoto(child) })
+	return found
 }
 
-func blockHasDirectContinue(b *ast.Block) bool {
-	if b == nil {
-		return false
-	}
-	for _, s := range b.Statements {
-		if stmtHasDirectContinue(s) {
-			return true
-		}
-	}
-	return false
-}
-
-func stmtHasDirectContinue(s ast.Statement) bool {
-	switch n := s.(type) {
+// hasDirectContinue reports a `continue` in s that belongs to the loop around it.
+func hasDirectContinue(s ast.Statement) bool {
+	switch s.(type) {
 	case *ast.ContinueStatement:
 		return true
-	case *ast.DoStatement:
-		return blockHasDirectContinue(n.Body)
-	case *ast.TryCatchStatement:
-		return blockHasDirectContinue(n.Try) || blockHasDirectContinue(n.Catch)
-	case *ast.MatchStatement:
-		for i := range n.Arms {
-			if stmtHasDirectContinue(n.Arms[i].Body) {
-				return true
-			}
-		}
+	case *ast.WhileStatement, *ast.RepeatStatement, *ast.NumericForStatement, *ast.GenericForStatement:
 		return false
-	case *ast.IfStatement:
-		for _, cl := range n.Clauses {
-			if blockHasDirectContinue(cl.Body) {
-				return true
-			}
-		}
-		return blockHasDirectContinue(n.Else)
 	}
-	return false
+	found := false
+	ast.Children(s, nil, func(child ast.Statement) { found = found || hasDirectContinue(child) })
+	return found
 }
 
 func assertCondition(e ast.Expression) (ast.Expression, bool) {

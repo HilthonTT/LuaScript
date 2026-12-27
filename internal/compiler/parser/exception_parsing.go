@@ -51,13 +51,11 @@ func (p *Parser) parseTryCatchStatement() ast.Statement {
 		p.nextToken()
 	}
 
-	if !p.curTokenIs(token.Do) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "try",
-			"expected 'do' after 'catch', got "+describeToken(p.curToken),
-			"syntax: `catch err do <handler> end` — the error binding is optional, the `do` is not")
+	if !p.takeOr(token.Do, "try",
+		"expected 'do' after 'catch'",
+		"syntax: `catch err do <handler> end` — the error binding is optional, the `do` is not") {
 		return nil
 	}
-	p.nextToken()
 
 	stmt.Catch = p.parseBlock()
 	if p.error != nil {

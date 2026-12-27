@@ -151,10 +151,9 @@ func (p *Parser) parseParenOrFunctionType() ast.TypeNode {
 		}
 	}
 
-	if !p.expectCur(token.RParen) {
+	if !p.take(token.RParen) {
 		return nil
 	}
-	p.nextToken()
 
 	if p.curTokenIs(token.Arrow) {
 		p.nextToken()
@@ -206,10 +205,9 @@ func (p *Parser) parseReturnTypeList() []ast.TypeNode {
 		}
 		p.nextToken()
 	}
-	if !p.expectCur(token.RParen) {
+	if !p.take(token.RParen) {
 		return nil
 	}
-	p.nextToken()
 	return rets
 }
 
@@ -232,14 +230,12 @@ func (p *Parser) parseTableType() ast.TypeNode {
 		if key == nil {
 			return nil
 		}
-		if !p.expectCur(token.RBracket) {
+		if !p.take(token.RBracket) {
 			return nil
 		}
-		p.nextToken()
-		if !p.expectCur(token.Colon) {
+		if !p.take(token.Colon) {
 			return nil
 		}
-		p.nextToken()
 		val := p.parseType()
 		if val == nil {
 			return nil
@@ -256,10 +252,9 @@ func (p *Parser) parseTableType() ast.TypeNode {
 			}
 			name := p.curToken.Literal
 			p.nextToken()
-			if !p.expectCur(token.Colon) {
+			if !p.take(token.Colon) {
 				return nil
 			}
-			p.nextToken()
 			val := p.parseType()
 			if val == nil {
 				return nil
@@ -285,10 +280,9 @@ func (p *Parser) parseTableType() ast.TypeNode {
 		}
 	}
 
-	if !p.expectCur(token.RBrace) {
+	if !p.take(token.RBrace) {
 		return nil
 	}
-	p.nextToken()
 	return &ast.TypeTable{BaseNode: baseAt(openTok), Fields: fields, Indexer: indexer}
 }
 
@@ -332,6 +326,13 @@ func (p *Parser) closeTypeArg() bool {
 		return true
 	}
 	return false
+}
+
+func (p *Parser) optionalTypeParams() []ast.TypeParam {
+	if !p.curTokenIs(token.LT) {
+		return nil
+	}
+	return p.parseTypeParams()
 }
 
 func (p *Parser) parseTypeParams() []ast.TypeParam {

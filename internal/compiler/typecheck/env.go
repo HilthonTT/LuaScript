@@ -35,28 +35,21 @@ func (e *env) push() {
 	e.frames = append(e.frames, frame{bindings: map[string]*Type{}})
 }
 
+func (e *env) top() *frame { return &e.frames[len(e.frames)-1] }
+
 func (e *env) pop() {
-	if len(e.frames) == 0 {
-		return
-	}
 	e.frames = e.frames[:len(e.frames)-1]
 }
 
 func (e *env) define(name string, t *Type) {
-	if len(e.frames) == 0 {
-		return
-	}
-	f := &e.frames[len(e.frames)-1]
+	f := e.top()
 	f.bindings[name] = t
 	delete(f.refined, name)
 	delete(f.declared, name)
 }
 
 func (e *env) defineRefined(name string, t *Type) {
-	if len(e.frames) == 0 {
-		return
-	}
-	f := &e.frames[len(e.frames)-1]
+	f := e.top()
 	if prev, exists := f.bindings[name]; exists && !f.refined[name] {
 		if f.declared == nil {
 			f.declared = map[string]*Type{}
@@ -131,10 +124,7 @@ func (e *env) visiblyRefined(name string) bool {
 }
 
 func (e *env) dropRefinedInTop() {
-	if len(e.frames) == 0 {
-		return
-	}
-	f := &e.frames[len(e.frames)-1]
+	f := e.top()
 	for name := range f.refined {
 		if d, ok := f.declared[name]; ok {
 			f.bindings[name] = d

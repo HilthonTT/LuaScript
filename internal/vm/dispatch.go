@@ -13,16 +13,7 @@ func (v *VM) exec(entryDepth int) {
 		}
 		return
 	}
-	for len(v.frames) >= entryDepth {
-		f := v.frames[len(v.frames)-1]
-		if f.IP >= len(f.Closure.Proto.Instructions) {
-			v.unwindFrame(f, nil)
-			continue
-		}
-		ins := f.Closure.Proto.Instructions[f.IP]
-		f.IP++
-		v.dispatch(f, ins)
-	}
+	v.execLoop(entryDepth)
 }
 
 func (v *VM) execCatching(entryDepth int) (resume bool) {
@@ -86,11 +77,7 @@ func (v *VM) dispatch(f *CallFrame, ins *bytecode.Instruction) {
 		v.push(true)
 	case bytecode.LoadFalse:
 		v.push(false)
-	case bytecode.LoadInt:
-		v.push(ins.BoxedAny)
-	case bytecode.LoadFloat:
-		v.push(ins.BoxedAny)
-	case bytecode.LoadString:
+	case bytecode.LoadInt, bytecode.LoadFloat, bytecode.LoadString:
 		v.push(ins.BoxedAny)
 	case bytecode.LoadVararg:
 		count := int(ins.A)
@@ -159,11 +146,7 @@ func (v *VM) dispatch(f *CallFrame, ins *bytecode.Instruction) {
 		offset := int(ins.B)
 		var valuesStart int
 		if count < 0 {
-			if len(v.callMarks) == 0 {
-				panic("vm: SetList with count=-1 but no MarkArgs mark on stack")
-			}
-			valuesStart = v.callMarks[len(v.callMarks)-1]
-			v.callMarks = v.callMarks[:len(v.callMarks)-1]
+			valuesStart = v.popMark()
 			count = len(v.Stack) - valuesStart
 		} else {
 			valuesStart = len(v.Stack) - count
@@ -221,34 +204,34 @@ func (v *VM) dispatch(f *CallFrame, ins *bytecode.Instruction) {
 		v.setTop2(v.arithMM(a, b, "*", metaMul))
 	case bytecode.Div:
 		a, b := v.peek2()
-		v.setTop2(v.arithDivMM(a, b))
+		v.setTop2(v.arithMM(a, b, "/", metaDiv))
 	case bytecode.FloorDiv:
 		a, b := v.peek2()
-		v.setTop2(v.arithFloorDivMM(a, b))
+		v.setTop2(v.arithMM(a, b, "//", metaIDiv))
 	case bytecode.Mod:
 		a, b := v.peek2()
 		v.setTop2(v.arithMM(a, b, "%", metaMod))
 	case bytecode.Pow:
 		a, b := v.peek2()
-		v.setTop2(v.arithPowMM(a, b))
+		v.setTop2(v.arithMM(a, b, "^", metaPow))
 	case bytecode.Neg:
-		v.push(v.arithNegMM(v.pop()))
+		v.push(v.negMM(v.pop()))
 
 	case bytecode.BitAnd:
 		a, b := v.peek2()
-		v.setTop2(v.bitwiseMM(a, b, bitAnd, metaBAnd))
+		v.setTop2(v.bitwiseMM(a, b, "&", metaBAnd))
 	case bytecode.BitOr:
 		a, b := v.peek2()
-		v.setTop2(v.bitwiseMM(a, b, bitOr, metaBOr))
+		v.setTop2(v.bitwiseMM(a, b, "|", metaBOr))
 	case bytecode.BitXor:
 		a, b := v.peek2()
-		v.setTop2(v.bitwiseMM(a, b, bitXor, metaBXor))
+		v.setTop2(v.bitwiseMM(a, b, "~", metaBXor))
 	case bytecode.Shl:
 		a, b := v.peek2()
-		v.setTop2(v.bitwiseMM(a, b, shl, metaShl))
+		v.setTop2(v.bitwiseMM(a, b, "<<", metaShl))
 	case bytecode.Shr:
 		a, b := v.peek2()
-		v.setTop2(v.bitwiseMM(a, b, shr, metaShr))
+		v.setTop2(v.bitwiseMM(a, b, ">>", metaShr))
 	case bytecode.BitNot:
 		v.push(v.bitNotMM(v.pop()))
 
@@ -272,7 +255,7 @@ func (v *VM) dispatch(f *CallFrame, ins *bytecode.Instruction) {
 			var b strings.Builder
 			b.Grow(size)
 			for i := start; i < len(v.Stack); i++ {
-				b.WriteString(concatOne(v.Stack[i]))
+				b.WriteString(ToString(v.Stack[i]))
 			}
 			v.popN(count)
 			v.push(b.String())

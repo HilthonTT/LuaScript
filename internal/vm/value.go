@@ -2,6 +2,7 @@ package vm
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -43,9 +44,9 @@ func ToString(v Value) string {
 	case nil:
 		return "nil"
 	case bool:
-		return formatBool(x)
+		return strconv.FormatBool(x)
 	case int64:
-		return formatInteger(x)
+		return strconv.FormatInt(x, 10)
 	case float64:
 		return formatFloat(x)
 	case string:

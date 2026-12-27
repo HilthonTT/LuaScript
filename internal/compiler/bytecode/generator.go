@@ -13,7 +13,6 @@ type funcCtx struct {
 	upvals       []UpvalueDesc
 	loops        []*loopFrame
 	pendingGotos []pendingGoto
-	pending      []*Instruction
 
 	// labelScopes holds one map per open block, innermost last: a goto sees
 	// the labels of its own block and of every enclosing one, never a
@@ -70,25 +69,14 @@ type loopFrame struct {
 	tbcDepth int
 }
 
-func (g *Generator) pushLoop(f *loopFrame) *loopFrame {
+func (g *Generator) pushLoop(f *loopFrame) {
 	f.tryDepth = g.current.tryDepth
 	f.tbcDepth = g.current.tbcDepth
 	g.current.loops = append(g.current.loops, f)
-	return f
 }
 
 func (g *Generator) popLoop() {
 	g.current.loops = g.current.loops[:len(g.current.loops)-1]
-}
-
-func (g *Generator) exitTryDepth(frame *loopFrame) int {
-	return g.current.tryDepth - frame.tryDepth
-}
-
-// exitTBCDepth reports how many to-be-closed variables a break/continue out of
-// frame has to close before jumping.
-func (g *Generator) exitTBCDepth(frame *loopFrame) int {
-	return g.current.tbcDepth - frame.tbcDepth
 }
 
 // openScope begins a block scope. Pair every call with closeScope so that any
@@ -194,30 +182,11 @@ func (g *Generator) GenerateInstructions(stmts []ast.Statement) []*InstructionSe
 	g.endInstructions(g.current.is, lastLine(stmts))
 	g.checkPendingGotos(g.current)
 
-	for _, ctx := range g.allContexts() {
-		for _, ins := range ctx.pending {
-			for i, p := range ins.Params {
-				a, ok := p.(*anchor)
-				if !ok {
-					continue
-				}
-				ins.Params[i] = a.line
-				switch i {
-				case 0:
-					ins.A = int32(a.line)
-				case 1:
-					ins.B = int32(a.line)
-				}
-			}
-		}
-	}
-
 	out := append([]*InstructionSet{g.current.is}, g.chunks...)
+	for _, is := range out {
+		is.resolveJumps()
+	}
 	return out
-}
-
-func (g *Generator) allContexts() []*funcCtx {
-	return []*funcCtx{g.current}
 }
 
 func (g *Generator) endInstructions(is *InstructionSet, sourceLine int) {
@@ -227,7 +196,7 @@ func (g *Generator) endInstructions(is *InstructionSet, sourceLine int) {
 	is.define(Leave, sourceLine)
 }
 
-func (g *Generator) pushFunction(name string, params []ast.TypedParam, isVararg bool, sourceLine int) *funcCtx {
+func (g *Generator) pushFunction(name string, params []ast.TypedParam, isVararg bool) *funcCtx {
 	is := &InstructionSet{name: name, isType: FunctionDef, IsVararg: isVararg, NumParams: len(params)}
 	child := &funcCtx{
 		parent:      g.current,
@@ -240,7 +209,6 @@ func (g *Generator) pushFunction(name string, params []ast.TypedParam, isVararg 
 	}
 	parent := g.current
 	g.current = child
-	_ = sourceLine
 	return parent
 }
 
@@ -249,8 +217,6 @@ func (g *Generator) popFunction(parent *funcCtx, sourceLine int) int {
 	g.checkPendingGotos(g.current)
 	g.current.is.NumLocals = g.current.locals.maxSlot
 	g.current.is.Upvalues = g.current.upvals
-
-	parent.pending = append(parent.pending, g.current.pending...)
 
 	parent.is.Protos = append(parent.is.Protos, g.current.is)
 	idx := len(parent.is.Protos) - 1
@@ -266,8 +232,4 @@ func lastLine(stmts []ast.Statement) int {
 		return 0
 	}
 	return stmts[len(stmts)-1].Line()
-}
-
-func (ctx *funcCtx) recordPending(ins *Instruction) {
-	ctx.pending = append(ctx.pending, ins)
 }

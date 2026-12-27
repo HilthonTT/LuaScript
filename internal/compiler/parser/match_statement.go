@@ -26,13 +26,11 @@ func (p *Parser) parseMatchStatement() ast.Statement {
 		return nil
 	}
 
-	if !p.curTokenIs(token.Do) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "match",
-			"expected 'do' after the scrutinee expression, got "+describeToken(p.curToken),
-			"syntax: "+matchSyntax)
+	if !p.takeOr(token.Do, "match",
+		"expected 'do' after the scrutinee expression",
+		"syntax: "+matchSyntax) {
 		return nil
 	}
-	p.nextToken()
 
 	stmt := &ast.MatchStatement{BaseNode: baseAt(matchTok), Subject: subject}
 	sawWildcard := false
@@ -272,8 +270,8 @@ func (p *Parser) reportArrowError() {
 			"expected '->' after pattern, got '=>'",
 			"`match` uses '->' (Lua arrow) as the arm separator, not '=>'")
 	default:
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "match",
-			"expected '->' after pattern, got "+describeToken(p.curToken),
+		p.unexpected("match",
+			"expected '->' after pattern",
 			"each arm has the form `<pattern> [if <guard>] -> <stmt>`")
 	}
 }

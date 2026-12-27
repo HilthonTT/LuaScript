@@ -182,7 +182,7 @@ func TestSerializeVersionMismatch(t *testing.T) {
 }
 
 // The examples exercise the whole instruction set, so an opcode missing from
-// rebuildParams shows up here rather than in a bundled binary.
+// operandsOf shows up here rather than in a bundled binary.
 func TestSerializeRoundTripExamples(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "..", "..", "examples", "*.lsc"))
 	if err != nil || len(files) == 0 {

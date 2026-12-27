@@ -6,7 +6,7 @@ import (
 )
 
 type TypeNode interface {
-	node
+	Node
 	typeNode()
 }
 

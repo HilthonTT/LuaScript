@@ -2,6 +2,7 @@ package bytecode
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
@@ -49,21 +50,31 @@ func (g *Generator) compileBlock(is *InstructionSet, block *ast.Block) {
 	g.closeScope(is, block.Line())
 }
 
-func (g *Generator) compileScopedBlock(is *InstructionSet, block *ast.Block, line int) (base int, captured bool) {
-	base = g.current.locals.nextSlot
+// compileScopedBlock compiles a block that is not a loop body or function body,
+// closing the upvalues of the locals it declares.
+func (g *Generator) compileScopedBlock(is *InstructionSet, block *ast.Block, line int) {
 	if block == nil {
-		return base, false
+		return
 	}
-	protosBefore := len(is.Protos)
+	base, protos := g.current.locals.nextSlot, len(is.Protos)
 	g.openScope()
 	g.compileBody(is, block)
+	if block.Return != nil {
+		g.closeScope(is, line)
+		return
+	}
+	g.closeCapturingScope(is, line, base, protos)
+}
+
+// closeCapturingScope is closeScope for a scope that began at slot base with
+// protos functions compiled: if closures may have captured its locals, their
+// upvalues are closed too.
+func (g *Generator) closeCapturingScope(is *InstructionSet, line, base, protos int) {
 	declared := g.current.locals.nextSlot > base
 	g.closeScope(is, line)
-	captured = declared && len(is.Protos) > protosBefore
-	if captured && block.Return == nil {
+	if declared && len(is.Protos) > protos {
 		is.define(CloseUpvalues, line, base)
 	}
-	return base, captured
 }
 
 func (g *Generator) compileStatement(is *InstructionSet, stmt ast.Statement) {
@@ -80,8 +91,7 @@ func (g *Generator) compileStatement(is *InstructionSet, stmt ast.Statement) {
 		g.compileLocalFunction(is, s)
 	case *ast.FunctionDeclaration:
 		g.compileFunctionDecl(is, s)
-	case *ast.TypeAliasStatement:
-		_ = s
+	case *ast.TypeAliasStatement: // erased
 	case *ast.IfStatement:
 		g.compileIf(is, s)
 	case *ast.WhileStatement:
@@ -97,9 +107,9 @@ func (g *Generator) compileStatement(is *InstructionSet, stmt ast.Statement) {
 	case *ast.ReturnStatement:
 		g.compileReturn(is, s)
 	case *ast.BreakStatement:
-		g.compileBreak(is, s)
+		g.compileLoopExit(is, s.Line(), false)
 	case *ast.ContinueStatement:
-		g.compileContinue(is, s)
+		g.compileLoopExit(is, s.Line(), true)
 	case *ast.GotoStatement:
 		g.compileGoto(is, s)
 	case *ast.LabelStatement:
@@ -117,16 +127,9 @@ func (g *Generator) compileStatement(is *InstructionSet, stmt ast.Statement) {
 	case *ast.ThrowStatement:
 		g.compileThrow(is, s)
 	case *ast.ExpressionStatement:
-		if g.chainHasOptional(s.Expression) {
-			g.compileOptionalChain(is, s.Expression)
-			is.define(Pop, s.Line(), 1)
-			return
-		}
 		switch e := s.Expression.(type) {
-		case *ast.CallExpression:
-			g.compileCall(is, e, 0)
-		case *ast.MethodCallExpression:
-			g.compileMethodCall(is, e, 0)
+		case *ast.CallExpression, *ast.MethodCallExpression:
+			g.compileChain(is, e, 0)
 		default:
 			g.compileExpression(is, s.Expression)
 			is.define(Pop, s.Line(), 1)
@@ -136,34 +139,19 @@ func (g *Generator) compileStatement(is *InstructionSet, stmt ast.Statement) {
 	}
 }
 
+// emitExplistTo compiles exprs adjusted to exactly target values.
 func (g *Generator) emitExplistTo(is *InstructionSet, exprs []ast.Expression, target int, line int) {
-	m := len(exprs)
-	if m == 0 {
-		if target > 0 {
-			is.define(LoadNil, line, target)
+	for i, e := range exprs {
+		if needed := target - i; i == len(exprs)-1 && needed > 1 {
+			g.compileExpressionMulti(is, e, needed)
+			return
 		}
-		return
+		g.compileExpression(is, e)
 	}
-	for i := 0; i < m-1; i++ {
-		g.compileExpression(is, exprs[i])
-	}
-	last := exprs[m-1]
-	pushedSoFar := m - 1
-	needed := target - pushedSoFar
-	switch {
-	case needed <= 0:
-		g.compileExpression(is, last)
-		excess := pushedSoFar + 1 - target
-		if excess > 0 {
-			is.define(Pop, line, excess)
-		}
-	case isMultiValue(last):
-		g.compileExpressionMulti(is, last, needed)
-	default:
-		g.compileExpression(is, last)
-		if needed > 1 {
-			is.define(LoadNil, line, needed-1)
-		}
+	if n := len(exprs) - target; n > 0 {
+		is.define(Pop, line, n)
+	} else if n < 0 {
+		is.define(LoadNil, line, -n)
 	}
 }
 
@@ -176,9 +164,6 @@ func (g *Generator) compileAssign(is *InstructionSet, s *ast.AssignStatement) {
 	}
 
 	g.openScope()
-	tempBase := g.current.locals.maxSlot
-	_ = tempBase
-
 	if len(s.Values) == n {
 		for i, val := range s.Values {
 			g.nameFunc(val, assignTargetName(s.Targets[i]))
@@ -209,12 +194,9 @@ func (g *Generator) compileAssign(is *InstructionSet, s *ast.AssignStatement) {
 			objSlot := g.current.locals.define("(assign obj)")
 			is.define(SetLocal, s.Line(), objSlot)
 			p := storePlan{objSlot: objSlot}
-			if tgt.IsDot {
-				if sl, ok := tgt.Index.(*ast.StringLiteral); ok {
-					p.field = sl.Value
-				}
-			}
-			if p.field == "" {
+			if name, ok := dotName(tgt); ok {
+				p.field = name
+			} else {
 				g.compileExpression(is, tgt.Index)
 				p.keySlot = g.current.locals.define("(assign key)")
 				is.define(SetLocal, s.Line(), p.keySlot)
@@ -251,31 +233,21 @@ func (g *Generator) compileAssignOne(is *InstructionSet, target, value ast.Expre
 
 	switch tgt := target.(type) {
 	case *ast.Identifier:
-		g.emitValue(is, value)
+		g.compileExpression(is, value)
 		g.compileStoreName(is, tgt.Name, line)
 	case *ast.IndexExpression:
 		g.compileExpression(is, tgt.Object)
-		if tgt.IsDot {
-			if sl, ok := tgt.Index.(*ast.StringLiteral); ok {
-				g.emitValue(is, value)
-				is.define(SetField, line, sl.Value)
-				return
-			}
+		if name, ok := dotName(tgt); ok {
+			g.compileExpression(is, value)
+			is.define(SetField, line, name)
+			return
 		}
 		g.compileExpression(is, tgt.Index)
-		g.emitValue(is, value)
+		g.compileExpression(is, value)
 		is.define(SetTable, line)
 	default:
 		panic(fmt.Sprintf("bytecode: invalid assignment target %T", target))
 	}
-}
-
-func (g *Generator) emitValue(is *InstructionSet, e ast.Expression) {
-	if isMultiValue(e) {
-		g.compileExpressionMulti(is, e, 1)
-		return
-	}
-	g.compileExpression(is, e)
 }
 
 func (g *Generator) compileLocal(is *InstructionSet, s *ast.LocalStatement) {
@@ -330,74 +302,45 @@ func (g *Generator) isReplTopLevel() bool {
 }
 
 func (g *Generator) compileFunctionDecl(is *InstructionSet, s *ast.FunctionDeclaration) {
-	fn := s.Func
+	fn, path, name := s.Func, s.DottedFields, strings.Join(append([]string{s.Name.Name}, s.DottedFields...), ".")
 	if s.MethodName != "" {
-		selfParam := ast.TypedParam{
-			Name: &ast.Identifier{BaseNode: ast.BaseNode{Token: s.Func.Token}, Name: "self"},
+		self := ast.TypedParam{
+			Name: &ast.Identifier{BaseNode: ast.BaseNode{Token: fn.Token}, Name: "self"},
 		}
 		fn = &ast.FunctionExpression{
-			BaseNode: s.Func.BaseNode,
-			Params:   append([]ast.TypedParam{selfParam}, s.Func.Params...),
-			IsVararg: s.Func.IsVararg,
-			Body:     s.Func.Body,
+			BaseNode: fn.BaseNode,
+			Params:   append([]ast.TypedParam{self}, fn.Params...),
+			IsVararg: fn.IsVararg,
+			Body:     fn.Body,
 		}
+		path = append(slices.Clone(path), s.MethodName)
+		name += ":" + s.MethodName
 	}
-
-	switch {
-	case len(s.DottedFields) == 0 && s.MethodName == "":
-		g.compileNamedFunction(is, fn, s.Name.Name)
-		g.compileStoreName(is, s.Name.Name, s.Line())
-	default:
-		g.compileLoadName(is, s.Name.Name, s.Line())
-		fields := s.DottedFields
-		var setKey string
-		if s.MethodName != "" {
-			for _, f := range fields {
-				is.define(GetField, s.Line(), f)
-			}
-			setKey = s.MethodName
-		} else {
-			for i := 0; i < len(fields)-1; i++ {
-				is.define(GetField, s.Line(), fields[i])
-			}
-			setKey = fields[len(fields)-1]
-		}
-		g.compileNamedFunction(is, fn, funcDeclName(s))
-		is.define(SetField, s.Line(), setKey)
+	if len(path) == 0 {
+		g.compileNamedFunction(is, fn, name)
+		g.compileStoreName(is, name, s.Line())
+		return
 	}
+	g.compileLoadName(is, s.Name.Name, s.Line())
+	last := len(path) - 1
+	for _, f := range path[:last] {
+		is.define(GetField, s.Line(), f)
+	}
+	g.compileNamedFunction(is, fn, name)
+	is.define(SetField, s.Line(), path[last])
 }
 
+// assignTargetName names a function after the variable or field it is stored in.
 func assignTargetName(t ast.Expression) string {
 	switch tgt := t.(type) {
 	case *ast.Identifier:
 		return tgt.Name
 	case *ast.IndexExpression:
-		if !tgt.IsDot {
-			return ""
+		field, ok := dotName(tgt)
+		if obj := assignTargetName(tgt.Object); ok && obj != "" {
+			return obj + "." + field
 		}
-		sl, ok := tgt.Index.(*ast.StringLiteral)
-		if !ok {
-			return ""
-		}
-		obj := assignTargetName(tgt.Object)
-		if obj == "" {
-			return sl.Value
-		}
-		return obj + "." + sl.Value
+		return field
 	}
 	return ""
-}
-
-func funcDeclName(s *ast.FunctionDeclaration) string {
-	var b strings.Builder
-	b.WriteString(s.Name.Name)
-	for _, f := range s.DottedFields {
-		b.WriteByte('.')
-		b.WriteString(f)
-	}
-	if s.MethodName != "" {
-		b.WriteByte(':')
-		b.WriteString(s.MethodName)
-	}
-	return b.String()
 }

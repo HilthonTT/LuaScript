@@ -51,24 +51,20 @@ func (p *Parser) parseStatement() ast.Statement {
 		return nil
 	}
 
-	if p.curTokenIs(token.Ident) && p.curToken.Literal == "type" && p.peekTokenIs(token.Ident) {
-		return p.parseTypeAliasStatement()
-	}
-
-	if p.curTokenIs(token.Ident) && p.curToken.Literal == "struct" && p.peekTokenIs(token.Ident) {
-		return p.parseStructStatement()
-	}
-
-	if p.curTokenIs(token.Ident) && p.curToken.Literal == "interface" && p.peekTokenIs(token.Ident) {
-		return p.parseInterfaceStatement()
-	}
-
-	if p.curTokenIs(token.Ident) && p.curToken.Literal == "impl" && p.peekTokenIs(token.Ident) {
-		return p.parseImplStatement()
-	}
-
-	if p.curTokenIs(token.Ident) && p.curToken.Literal == "continue" && !p.peekStartsSuffix() {
-		return p.parseContinueStatement()
+	if p.curTokenIs(token.Ident) {
+		contextual := p.peekTokenIs(token.Ident)
+		switch name := p.curToken.Literal; {
+		case contextual && name == "type":
+			return p.parseTypeAliasStatement()
+		case contextual && name == "struct":
+			return p.parseStructStatement()
+		case contextual && name == "interface":
+			return p.parseInterfaceStatement()
+		case contextual && name == "impl":
+			return p.parseImplStatement()
+		case name == "continue" && !p.peekStartsSuffix():
+			return p.parseContinueStatement()
+		}
 	}
 
 	return p.parseExprOrAssignStatement()
@@ -84,18 +80,14 @@ func (p *Parser) parseTypeAliasStatement() ast.Statement {
 	name := p.curToken.Literal
 	p.nextToken()
 
-	var typeParams []ast.TypeParam
-	if p.curTokenIs(token.LT) {
-		typeParams = p.parseTypeParams()
-		if p.error != nil {
-			return nil
-		}
-	}
-
-	if !p.expectCur(token.Assign) {
+	typeParams := p.optionalTypeParams()
+	if p.error != nil {
 		return nil
 	}
-	p.nextToken()
+
+	if !p.take(token.Assign) {
+		return nil
+	}
 
 	target := p.parseType()
 	if target == nil {
@@ -218,10 +210,9 @@ func (p *Parser) parseLocalStatement() ast.Statement {
 				return nil
 			}
 			p.nextToken()
-			if !p.expectCur(token.GT) {
+			if !p.take(token.GT) {
 				return nil
 			}
-			p.nextToken()
 		}
 		stmt.Names = append(stmt.Names, ln)
 		if !p.curTokenIs(token.Comma) {

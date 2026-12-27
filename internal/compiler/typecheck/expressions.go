@@ -299,44 +299,25 @@ func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type, suppl
 		}
 	}
 
-	switch {
-	case fn.IsVararg:
-		if supplied < required {
-			c.errf(line, "arity",
-				"call passes %d args, function expects at least %d",
-				len(args), required)
-			return
+	if supplied < required {
+		c.errf(line, "arity",
+			"call passes %d args, function expects at least %d",
+			len(args), required)
+		return
+	}
+	if !fn.IsVararg && len(args) > len(fn.Params) {
+		c.errf(line, "arity",
+			"call passes %d args, function expects at most %d",
+			len(args), len(fn.Params))
+		return
+	}
+	for i, a := range args {
+		want := fn.VarargType
+		if i < len(fn.Params) {
+			want = fn.Params[i]
 		}
-		bound := min(len(args), len(fn.Params))
-		for i := 0; i < bound; i++ {
-			if !assignable(args[i], fn.Params[i]) {
-				c.errAssign(line, args[i], fn.Params[i])
-			}
-		}
-		if fn.VarargType != nil && len(args) > len(fn.Params) {
-			for _, a := range args[len(fn.Params):] {
-				if !assignable(a, fn.VarargType) {
-					c.errAssign(line, a, fn.VarargType)
-				}
-			}
-		}
-	default:
-		if supplied < required {
-			c.errf(line, "arity",
-				"call passes %d args, function expects at least %d",
-				len(args), required)
-			return
-		}
-		if len(args) > len(fn.Params) {
-			c.errf(line, "arity",
-				"call passes %d args, function expects at most %d",
-				len(args), len(fn.Params))
-			return
-		}
-		for i, a := range args {
-			if !assignable(a, fn.Params[i]) {
-				c.errAssign(line, a, fn.Params[i])
-			}
+		if want != nil && !assignable(a, want) {
+			c.errAssign(line, a, want)
 		}
 	}
 }

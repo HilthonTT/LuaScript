@@ -237,6 +237,7 @@ type InstructionSet struct {
 	isType       string
 	Instructions []*Instruction
 	count        int
+	jumps        []*Instruction // to unresolved anchors
 
 	NumParams int
 	IsVararg  bool
@@ -297,65 +298,95 @@ func (is *InstructionSet) define(action uint8, sourceLine int, params ...any) *I
 	for _, p := range params {
 		if a, ok := p.(*anchor); ok {
 			i.anchor = a
+			is.jumps = append(is.jumps, i)
 			break
 		}
 	}
-	encodeParams(i, action, params)
+	i.encodeParams()
 	is.Instructions = append(is.Instructions, i)
 	is.count++
 	return i
 }
 
-func encodeParams(i *Instruction, op uint8, params []any) {
-	switch op {
-	case LoadInt, LoadFloat, LoadString:
-		if len(params) >= 1 {
-			i.BoxedAny = params[0]
-		}
+// operands says which fields of an Instruction an opcode uses, in the order of
+// its parameters.
+type operands uint8
 
-	case GetGlobal, SetGlobal, GetField, SetField, Self:
-		if len(params) >= 1 {
-			if s, ok := params[0].(string); ok {
-				i.StrA = s
-			}
-		}
+const (
+	noOperands operands = iota
+	constant            // BoxedAny
+	name                // StrA
+	intA                // A
+	intAName            // A, StrA
+	intAB               // A, B
+)
 
-	case LoadNil, LoadVararg, Pop, Concat, Return,
-		Closure, GetLocal, SetLocal, GetUpvalue, SetUpvalue, CloseUpvalues, EndTry, CloseTBC:
-		if len(params) >= 1 {
-			i.A = asInt32(params[0])
-		}
-	case MarkTBC:
-		if len(params) >= 1 {
-			i.A = asInt32(params[0])
-		}
-		if len(params) >= 2 {
-			if s, ok := params[1].(string); ok {
-				i.StrA = s
-			}
-		}
-	case Jump, JumpIfFalse, JumpIfTrue, JumpIfFalseKeep, JumpIfTrueKeep, Try:
-		if len(params) >= 1 {
-			i.A = asAnchorOrInt32(params[0])
-		}
+var operandsOf = [InstructionCount]operands{
+	LoadInt: constant, LoadFloat: constant, LoadString: constant,
 
-	case NewTable, SetList, Call, TForCall:
-		if len(params) >= 1 {
-			i.A = asInt32(params[0])
-		}
-		if len(params) >= 2 {
-			i.B = asInt32(params[1])
-		}
-	case ForPrep, ForLoop, TForLoop:
-		if len(params) >= 1 {
-			i.A = asInt32(params[0])
-		}
-		if len(params) >= 2 {
-			i.B = asAnchorOrInt32(params[1])
-		}
+	GetGlobal: name, SetGlobal: name, GetField: name, SetField: name, Self: name,
 
-	default:
+	LoadNil: intA, LoadVararg: intA, Pop: intA, Concat: intA, Return: intA, Closure: intA,
+	GetLocal: intA, SetLocal: intA, GetUpvalue: intA, SetUpvalue: intA, CloseUpvalues: intA,
+	EndTry: intA, CloseTBC: intA, Try: intA, Jump: intA, JumpIfNil: intA,
+	JumpIfFalse: intA, JumpIfTrue: intA, JumpIfFalseKeep: intA, JumpIfTrueKeep: intA,
+
+	MarkTBC: intAName,
+
+	NewTable: intAB, SetList: intAB, Call: intAB, TForCall: intAB,
+	ForPrep: intAB, ForLoop: intAB, TForLoop: intAB,
+}
+
+// encodeParams copies Params into the fields the VM reads. A jump target is
+// filled in by resolveJumps.
+func (i *Instruction) encodeParams() {
+	kind := operandsOf[i.Opcode]
+	for n, p := range i.Params {
+		switch {
+		case kind == constant:
+			i.BoxedAny = p
+		case kind == name, kind == intAName && n == 1:
+			i.StrA, _ = p.(string)
+		case n == 0:
+			i.A = asInt32(p)
+		default:
+			i.B = asInt32(p)
+		}
 	}
+}
+
+// decodeParams is the inverse of encodeParams, for deserialized instructions.
+func (i *Instruction) decodeParams() {
+	switch operandsOf[i.Opcode] {
+	case constant:
+		i.Params = []any{i.BoxedAny}
+	case name:
+		i.Params = []any{i.StrA}
+	case intA:
+		i.Params = []any{int(i.A)}
+	case intAName:
+		i.Params = []any{int(i.A), i.StrA}
+	case intAB:
+		i.Params = []any{int(i.A), int(i.B)}
+	}
+}
+
+func (i *Instruction) setA(n int) {
+	i.Params[0] = n
+	i.encodeParams()
+}
+
+// resolveJumps fills in the targets of the jumps defined since the last call.
+func (is *InstructionSet) resolveJumps() {
+	for _, i := range is.jumps {
+		for n, p := range i.Params {
+			if a, ok := p.(*anchor); ok {
+				i.Params[n] = a.line
+			}
+		}
+		i.encodeParams()
+	}
+	is.jumps = nil
 }
 
 func asInt32(v any) int32 {
@@ -368,11 +399,4 @@ func asInt32(v any) int32 {
 		return int32(n)
 	}
 	return 0
-}
-
-func asAnchorOrInt32(v any) int32 {
-	if _, ok := v.(*anchor); ok {
-		return 0
-	}
-	return asInt32(v)
 }

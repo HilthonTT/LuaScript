@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser/errors"
@@ -131,7 +132,7 @@ func (p *Parser) parseInfix(left ast.Expression, opPrec int) ast.Expression {
 	case token.Label:
 		return p.parseTypeAssertion(left)
 	case token.PipeArrow:
-		return p.parsePipeline(left, opPrec)
+		return p.parsePipeline(left)
 	}
 	return p.parseBinaryExpression(left, opPrec)
 }
@@ -149,7 +150,7 @@ func (p *Parser) parseOptionalSuffix(left ast.Expression) ast.Expression {
 	return p.parseMethodCall(left, true)
 }
 
-func (p *Parser) parsePipeline(left ast.Expression, _ int) ast.Expression {
+func (p *Parser) parsePipeline(left ast.Expression) ast.Expression {
 	tok := p.curToken
 	p.nextToken()
 	right := p.parseExpressionPrec(precedence.Pow)
@@ -196,13 +197,11 @@ func (p *Parser) parseIfExpression() ast.Expression {
 		if cond == nil {
 			return nil
 		}
-		if !p.curTokenIs(token.Then) {
-			p.errorAt(p.curToken, errors.UnexpectedTokenError, "if expression",
-				"expected 'then' after the condition, got "+describeToken(p.curToken),
-				"syntax: `if <cond> then <value> else <value>` (no `end`)")
+		if !p.takeOr(token.Then, "if expression",
+			"expected 'then' after the condition",
+			"syntax: `if <cond> then <value> else <value>` (no `end`)") {
 			return nil
 		}
-		p.nextToken()
 		val := p.parseExpression()
 		if val == nil {
 			return nil
@@ -215,13 +214,11 @@ func (p *Parser) parseIfExpression() ast.Expression {
 		}
 		break
 	}
-	if !p.curTokenIs(token.Else) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "if expression",
-			"expected 'else' to complete the if expression, got "+describeToken(p.curToken),
-			"an if expression must always produce a value, so the `else` arm is mandatory")
+	if !p.takeOr(token.Else, "if expression",
+		"expected 'else' to complete the if expression",
+		"an if expression must always produce a value, so the `else` arm is mandatory") {
 		return nil
 	}
-	p.nextToken()
 	expr.Else = p.parseExpression()
 	if expr.Else == nil {
 		return nil
@@ -233,16 +230,15 @@ func (p *Parser) parseParenExpression() ast.Expression {
 	openTok := p.curToken
 	p.nextToken()
 	inner := p.parseExpression()
-	if !p.expectCur(token.RParen) {
+	if !p.take(token.RParen) {
 		return nil
 	}
-	p.nextToken()
 	return &ast.ParenExpression{BaseNode: baseAt(openTok), Inner: inner}
 }
 
 func (p *Parser) parseUnaryExpression() ast.Expression {
 	tok := p.curToken
-	op := unaryOpString(tok.Type)
+	op := strings.ToLower(string(tok.Type))
 	p.nextToken()
 	operand := p.parseExpressionPrec(precedence.Unary)
 	if operand == nil {
@@ -251,29 +247,8 @@ func (p *Parser) parseUnaryExpression() ast.Expression {
 	return &ast.UnaryExpression{BaseNode: baseAt(tok), Op: op, Operand: operand}
 }
 
-func unaryOpString(t token.Type) string {
-	switch t {
-	case token.Minus:
-		return "-"
-	case token.Not:
-		return "not"
-	case token.Hash:
-		return "#"
-	case token.Tilde:
-		return "~"
-	}
-	return ""
-}
-
 func (p *Parser) parseBinaryExpression(left ast.Expression, opPrec int) ast.Expression {
 	tok := p.curToken
-	op := binaryOpString(tok.Type)
-	if op == "" {
-		p.errorAt(tok, errors.SyntaxError, "",
-			describeToken(tok)+" is not a binary operator",
-			"this token can't combine two expressions; check for a missing operator or stray punctuation before it")
-		return nil
-	}
 	p.nextToken()
 	rhsPrec := opPrec
 	if precedence.IsRightAssoc(tok.Type) {
@@ -285,60 +260,10 @@ func (p *Parser) parseBinaryExpression(left ast.Expression, opPrec int) ast.Expr
 	}
 	return &ast.BinaryExpression{
 		BaseNode: baseAt(tok),
-		Op:       op,
+		Op:       strings.ToLower(string(tok.Type)),
 		Left:     left,
 		Right:    right,
 	}
-}
-
-func binaryOpString(t token.Type) string {
-	switch t {
-	case token.Plus:
-		return "+"
-	case token.Minus:
-		return "-"
-	case token.Asterisk:
-		return "*"
-	case token.Slash:
-		return "/"
-	case token.FloorDiv:
-		return "//"
-	case token.Percent:
-		return "%"
-	case token.Caret:
-		return "^"
-	case token.Concat:
-		return ".."
-	case token.Eq:
-		return "=="
-	case token.NotEq:
-		return "~="
-	case token.LT:
-		return "<"
-	case token.LTE:
-		return "<="
-	case token.GT:
-		return ">"
-	case token.GTE:
-		return ">="
-	case token.Ampersand:
-		return "&"
-	case token.Pipe:
-		return "|"
-	case token.Tilde:
-		return "~"
-	case token.LShift:
-		return "<<"
-	case token.RShift:
-		return ">>"
-	case token.And:
-		return "and"
-	case token.Or:
-		return "or"
-	case token.Coalesce:
-		return "??"
-	}
-	return ""
 }
 
 func (p *Parser) parseCall(callee ast.Expression) ast.Expression {
@@ -348,10 +273,9 @@ func (p *Parser) parseCall(callee ast.Expression) ast.Expression {
 	if !p.curTokenIs(token.RParen) {
 		args = p.parseExpressionList()
 	}
-	if !p.expectCur(token.RParen) {
+	if !p.take(token.RParen) {
 		return nil
 	}
-	p.nextToken()
 	return &ast.CallExpression{BaseNode: baseAt(openTok), Func: callee, Args: args}
 }
 
@@ -374,10 +298,9 @@ func (p *Parser) parseIndexBracket(obj ast.Expression) ast.Expression {
 	tok := p.curToken
 	p.nextToken()
 	idx := p.parseExpression()
-	if !p.expectCur(token.RBracket) {
+	if !p.take(token.RBracket) {
 		return nil
 	}
-	p.nextToken()
 	return &ast.IndexExpression{
 		BaseNode: baseAt(tok),
 		Object:   obj,
@@ -390,8 +313,8 @@ func (p *Parser) parseIndexDot(obj ast.Expression, optional bool) ast.Expression
 	tok := p.curToken
 	p.nextToken()
 	if !p.curTokenIsFieldName() {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "",
-			"expected field name after '.', got "+describeToken(p.curToken),
+		p.unexpected("",
+			"expected field name after '.'",
 			"")
 		return nil
 	}
@@ -415,8 +338,8 @@ func (p *Parser) parseMethodCall(obj ast.Expression, optional bool) ast.Expressi
 	tok := p.curToken
 	p.nextToken()
 	if !p.curTokenIsFieldName() {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "",
-			"expected method name after ':', got "+describeToken(p.curToken),
+		p.unexpected("",
+			"expected method name after ':'",
 			"")
 		return nil
 	}
@@ -430,10 +353,9 @@ func (p *Parser) parseMethodCall(obj ast.Expression, optional bool) ast.Expressi
 		if !p.curTokenIs(token.RParen) {
 			args = p.parseExpressionList()
 		}
-		if !p.expectCur(token.RParen) {
+		if !p.take(token.RParen) {
 			return nil
 		}
-		p.nextToken()
 	case token.String, token.InterpString:
 		args = []ast.Expression{p.parseStringLiteral()}
 	case token.LBrace:
@@ -474,28 +396,23 @@ func (p *Parser) parseFunctionExpression() ast.Expression {
 }
 
 func (p *Parser) parseFunctionBody(headerTok token.Token) *ast.FunctionExpression {
-	var typeParams []ast.TypeParam
-	if p.curTokenIs(token.LT) {
-		typeParams = p.parseTypeParams()
-		if p.error != nil {
-			return nil
-		}
-	}
-
-	if !p.expectCur(token.LParen) {
+	typeParams := p.optionalTypeParams()
+	if p.error != nil {
 		return nil
 	}
-	p.nextToken()
+
+	if !p.take(token.LParen) {
+		return nil
+	}
 
 	params, isVararg, varargType := p.parseParamList()
 	if p.error != nil {
 		return nil
 	}
 
-	if !p.expectCur(token.RParen) {
+	if !p.take(token.RParen) {
 		return nil
 	}
-	p.nextToken()
 
 	var returnTypes []ast.TypeNode
 	if p.curTokenIs(token.Colon) {
@@ -513,10 +430,9 @@ func (p *Parser) parseFunctionBody(headerTok token.Token) *ast.FunctionExpressio
 	if p.error != nil {
 		return nil
 	}
-	if !p.expectCur(token.End) {
+	if !p.take(token.End) {
 		return nil
 	}
-	p.nextToken()
 
 	return &ast.FunctionExpression{
 		BaseNode:    baseAt(headerTok),
@@ -609,10 +525,9 @@ func (p *Parser) parseTableConstructor() ast.Expression {
 		}
 		break
 	}
-	if !p.expectCur(token.RBrace) {
+	if !p.take(token.RBrace) {
 		return nil
 	}
-	p.nextToken()
 	return tc
 }
 
@@ -628,14 +543,12 @@ func (p *Parser) parseTableField() (ast.TableField, bool) {
 	if p.curTokenIs(token.LBracket) {
 		p.nextToken()
 		key := p.parseExpression()
-		if !p.expectCur(token.RBracket) {
+		if !p.take(token.RBracket) {
 			return ast.TableField{}, false
 		}
-		p.nextToken()
-		if !p.expectCur(token.Assign) {
+		if !p.take(token.Assign) {
 			return ast.TableField{}, false
 		}
-		p.nextToken()
 		val := p.parseExpression()
 		return ast.TableField{Key: key, Value: val, IsBracketed: true}, true
 	}

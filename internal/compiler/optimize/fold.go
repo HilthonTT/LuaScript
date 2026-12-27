@@ -1,9 +1,10 @@
 package optimize
 
 import (
-	"math"
+	"cmp"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
+	"github.com/hilthontt/luascript/v3/internal/compiler/numeric"
 )
 
 type num struct {
@@ -50,40 +51,56 @@ func tryFoldBinary(be *ast.BinaryExpression) ast.Expression {
 		if !ok {
 			return nil
 		}
-		if be.Op == "~=" {
-			eq = !eq
-		}
-		return mkBool(be.BaseNode, eq)
+		return mkBool(be.BaseNode, eq == (be.Op == "=="))
+
+	case "<", ">", "<=", ">=":
+		return foldCompare(be)
 	}
 
-	ln, lok := asNum(be.Left)
-	rn, rok := asNum(be.Right)
+	l, lok := asNum(be.Left)
+	r, rok := asNum(be.Right)
 	if !lok || !rok {
-		switch be.Op {
-		case "<", ">", "<=", ">=":
-			l, lsok := be.Left.(*ast.StringLiteral)
-			r, rsok := be.Right.(*ast.StringLiteral)
-			if lsok && rsok {
-				return mkBool(be.BaseNode, compareStrings(be.Op, l.Value, r.Value))
-			}
+		return nil
+	}
+	isFloat := l.isFloat || r.isFloat
+	switch be.Op {
+	case "+", "-", "*":
+	case "&", "|", "~", "<<", ">>":
+		if isFloat {
+			return nil
+		}
+	case "/", "^":
+		isFloat = true
+	case "//", "%":
+		if !isFloat && r.i == 0 {
+			return nil // raises at run time
+		}
+	default:
+		return nil
+	}
+	if isFloat {
+		return mkFloat(be.BaseNode, numeric.Float(l.float(), r.float(), be.Op))
+	}
+	return mkInt(be.BaseNode, numeric.Int(l.i, r.i, be.Op))
+}
+
+func foldCompare(be *ast.BinaryExpression) ast.Expression {
+	if l, ok := be.Left.(*ast.StringLiteral); ok {
+		if r, ok := be.Right.(*ast.StringLiteral); ok {
+			return mkBool(be.BaseNode, numeric.Ordered(be.Op, cmp.Compare(l.Value, r.Value)))
 		}
 		return nil
 	}
-
-	switch be.Op {
-	case "+", "-", "*", "//", "%":
-		return foldArith(be, ln, rn)
-	case "/", "^":
-		return foldFloatArith(be, ln, rn)
-	case "<", ">", "<=", ">=":
-		if ln.isFloat != rn.isFloat {
-			return nil
-		}
-		return mkBool(be.BaseNode, compareNums(be.Op, ln, rn))
-	case "&", "|", "~", "<<", ">>":
-		return foldBitwise(be, ln, rn)
+	l, lok := asNum(be.Left)
+	r, rok := asNum(be.Right)
+	if !lok || !rok || l.isFloat != r.isFloat {
+		return nil
 	}
-	return nil
+	if !l.isFloat {
+		return mkBool(be.BaseNode, numeric.Ordered(be.Op, cmp.Compare(l.i, r.i)))
+	}
+	ordered := l.f == l.f && r.f == r.f // NaN compares false with everything
+	return mkBool(be.BaseNode, ordered && numeric.Ordered(be.Op, cmp.Compare(l.f, r.f)))
 }
 
 func tryFoldUnary(ue *ast.UnaryExpression) ast.Expression {
@@ -160,147 +177,6 @@ func foldIfExpr(n *ast.IfExpression) ast.Expression {
 		return clampToSingle(n.BaseNode, n.Else)
 	}
 	return n
-}
-
-func foldArith(be *ast.BinaryExpression, l, r num) ast.Expression {
-	if l.isFloat || r.isFloat {
-		lf, rf := l.float(), r.float()
-		switch be.Op {
-		case "+":
-			return mkFloat(be.BaseNode, lf+rf)
-		case "-":
-			return mkFloat(be.BaseNode, lf-rf)
-		case "*":
-			return mkFloat(be.BaseNode, lf*rf)
-		case "//":
-			return mkFloat(be.BaseNode, math.Floor(lf/rf))
-		case "%":
-			m := math.Mod(lf, rf)
-			if m != 0 && (m < 0) != (rf < 0) {
-				m += rf
-			}
-			return mkFloat(be.BaseNode, m)
-		}
-		return nil
-	}
-
-	switch be.Op {
-	case "+":
-		return mkInt(be.BaseNode, l.i+r.i)
-	case "-":
-		return mkInt(be.BaseNode, l.i-r.i)
-	case "*":
-		return mkInt(be.BaseNode, l.i*r.i)
-	case "//":
-		if r.i == 0 {
-			return nil
-		}
-		return mkInt(be.BaseNode, floorDiv(l.i, r.i))
-	case "%":
-		if r.i == 0 {
-			return nil
-		}
-		return mkInt(be.BaseNode, floorMod(l.i, r.i))
-	}
-	return nil
-}
-
-func foldFloatArith(be *ast.BinaryExpression, l, r num) ast.Expression {
-	lf, rf := l.float(), r.float()
-	switch be.Op {
-	case "/":
-		return mkFloat(be.BaseNode, lf/rf)
-	case "^":
-		return mkFloat(be.BaseNode, math.Pow(lf, rf))
-	}
-	return nil
-}
-
-func foldBitwise(be *ast.BinaryExpression, l, r num) ast.Expression {
-	if l.isFloat || r.isFloat {
-		return nil
-	}
-	switch be.Op {
-	case "&":
-		return mkInt(be.BaseNode, l.i&r.i)
-	case "|":
-		return mkInt(be.BaseNode, l.i|r.i)
-	case "~":
-		return mkInt(be.BaseNode, l.i^r.i)
-	case "<<":
-		return mkInt(be.BaseNode, shift(l.i, r.i))
-	case ">>":
-		return mkInt(be.BaseNode, shift(l.i, -r.i))
-	}
-	return nil
-}
-
-func shift(a, n int64) int64 {
-	switch {
-	case n <= -64 || n >= 64:
-		return 0
-	case n >= 0:
-		return int64(uint64(a) << uint(n))
-	default:
-		return int64(uint64(a) >> uint(-n))
-	}
-}
-
-func floorDiv(a, b int64) int64 {
-	q := a / b
-	if (a%b != 0) && ((a < 0) != (b < 0)) {
-		q--
-	}
-	return q
-}
-
-func floorMod(a, b int64) int64 {
-	m := a % b
-	if m != 0 && ((m < 0) != (b < 0)) {
-		m += b
-	}
-	return m
-}
-
-func compareNums(op string, l, r num) bool {
-	if !l.isFloat && !r.isFloat {
-		switch op {
-		case "<":
-			return l.i < r.i
-		case ">":
-			return l.i > r.i
-		case "<=":
-			return l.i <= r.i
-		case ">=":
-			return l.i >= r.i
-		}
-	}
-	lf, rf := l.float(), r.float()
-	switch op {
-	case "<":
-		return lf < rf
-	case ">":
-		return lf > rf
-	case "<=":
-		return lf <= rf
-	case ">=":
-		return lf >= rf
-	}
-	return false
-}
-
-func compareStrings(op, l, r string) bool {
-	switch op {
-	case "<":
-		return l < r
-	case ">":
-		return l > r
-	case "<=":
-		return l <= r
-	case ">=":
-		return l >= r
-	}
-	return false
 }
 
 func literalsEqual(l, r ast.Expression) (eq bool, ok bool) {

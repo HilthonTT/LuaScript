@@ -67,10 +67,9 @@ func (p *Parser) parseLocalDestructure(localTok token.Token) ast.Statement {
 		break
 	}
 
-	if !p.expectCur(closer) {
+	if !p.take(closer) {
 		return nil
 	}
-	p.nextToken()
 
 	if len(stmt.Binds) == 0 {
 		p.errorAt(localTok, errors.SyntaxError, "local",
@@ -79,10 +78,9 @@ func (p *Parser) parseLocalDestructure(localTok token.Token) ast.Statement {
 		return nil
 	}
 
-	if !p.expectCur(token.Assign) {
+	if !p.take(token.Assign) {
 		return nil
 	}
-	p.nextToken()
 
 	stmt.Value = p.parseExpression()
 	if stmt.Value == nil {

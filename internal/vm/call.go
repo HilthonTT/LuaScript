@@ -32,7 +32,7 @@ func (v *VM) callClosure(cl *Closure, args []Value, nresults int) {
 		v.push(nil)
 	}
 
-	frame := v.acquireFrame(cl, base, len(v.Stack), nresults, varargs)
+	frame := v.acquireFrame(cl, base, nresults, varargs)
 	v.frames = append(v.frames, frame)
 	v.exec(len(v.frames))
 }
@@ -79,11 +79,7 @@ func (v *VM) makeClosure(parent *CallFrame, proto *bytecode.InstructionSet) *Clo
 func (v *VM) doCall(nargs, nresults int) {
 	var argsStart int
 	if nargs < 0 {
-		if len(v.callMarks) == 0 {
-			panic("vm: Call with nargs=-1 but no MarkArgs mark on stack")
-		}
-		argsStart = v.callMarks[len(v.callMarks)-1]
-		v.callMarks = v.callMarks[:len(v.callMarks)-1]
+		argsStart = v.popMark()
 		nargs = len(v.Stack) - argsStart
 	} else {
 		argsStart = len(v.Stack) - nargs
@@ -94,7 +90,7 @@ func (v *VM) doCall(nargs, nresults int) {
 	case *Closure:
 		args := v.Stack[argsStart : argsStart+nargs]
 		v.Stack = v.Stack[:argsStart-1]
-		v.callClosureWithResults(g, args, nresults)
+		v.callClosure(g, args, nresults)
 	case *GoFunc:
 		args := append([]Value(nil), v.Stack[argsStart:argsStart+nargs]...)
 		v.Stack = v.Stack[:argsStart-1]
@@ -111,10 +107,12 @@ func (v *VM) doCall(nargs, nresults int) {
 	}
 }
 
-func (v *VM) callClosureWithResults(cl *Closure, args []Value, nresults int) {
-	resultsBase := len(v.Stack)
-	v.callClosure(cl, args, nresults)
-	_ = resultsBase
+// popMark returns the stack height that the last MarkArgs recorded.
+func (v *VM) popMark() int {
+	last := len(v.callMarks) - 1
+	mark := v.callMarks[last]
+	v.callMarks = v.callMarks[:last]
+	return mark
 }
 
 func (v *VM) pushResults(results []Value, nresults int) {

@@ -109,31 +109,24 @@ func (c *checker) refineBinary(n *ast.BinaryExpression, positive bool, depth int
 }
 
 func (c *checker) refineEquality(a, b ast.Expression, eq bool) refinement {
-	if name, guard, ok := typeGuardTarget(a); ok && c.builtinInScope(guard) {
-		if lit, ok := stringLitValue(b); ok {
-			return c.refineTypeGuard(name, lit, eq)
+	for range 2 { // either operand may be the one that is tested
+		if name, guard, ok := typeGuardTarget(a); ok && c.builtinInScope(guard) {
+			if lit, ok := stringLitValue(b); ok {
+				if k, ok := kindForTypeString(lit); ok {
+					return c.refineKind(name, k, eq)
+				}
+				return nil
+			}
 		}
-	}
-	if name, guard, ok := typeGuardTarget(b); ok && c.builtinInScope(guard) {
-		if lit, ok := stringLitValue(a); ok {
-			return c.refineTypeGuard(name, lit, eq)
+		if name, ok := identName(a); ok {
+			if isNilLiteral(b) {
+				return c.refineKind(name, KindNil, eq)
+			}
+			if lit := c.staticLiteralType(b); lit != nil {
+				return c.refineLiteral(name, lit, eq)
+			}
 		}
-	}
-	if name, ok := identName(a); ok && isNilLiteral(b) {
-		return c.refineNilGuard(name, eq)
-	}
-	if name, ok := identName(b); ok && isNilLiteral(a) {
-		return c.refineNilGuard(name, eq)
-	}
-	if name, ok := identName(a); ok {
-		if lit := c.staticLiteralType(b); lit != nil {
-			return c.refineLiteralGuard(name, lit, eq)
-		}
-	}
-	if name, ok := identName(b); ok {
-		if lit := c.staticLiteralType(a); lit != nil {
-			return c.refineLiteralGuard(name, lit, eq)
-		}
+		a, b = b, a
 	}
 	return nil
 }
@@ -172,23 +165,6 @@ func (c *checker) staticLiteralType(e ast.Expression) *Type {
 	return nil
 }
 
-func (c *checker) refineLiteralGuard(name string, lit *Type, eq bool) refinement {
-	t, ok := c.env.lookup(name)
-	if !ok || t == nil {
-		return nil
-	}
-	var nt *Type
-	if eq {
-		nt = narrowToLiteral(t, lit)
-	} else {
-		nt = removeLiteral(t, lit)
-	}
-	if nt == nil || Same(nt, t) {
-		return nil
-	}
-	return refinement{name: nt}
-}
-
 func narrowToLiteral(t, lit *Type) *Type {
 	if t == nil || lit == nil {
 		return nil
@@ -216,60 +192,39 @@ func narrowToLiteral(t, lit *Type) *Type {
 }
 
 func removeLiteral(t, lit *Type) *Type {
-	if t == nil || lit == nil {
+	return keepMembers(t, func(m *Type) bool { return !Same(m, lit) })
+}
+
+// narrowed is the refinement that gives name the type narrow makes of its current
+// one, or nil when that says nothing new.
+func (c *checker) narrowed(name string, narrow func(*Type) *Type) refinement {
+	t, ok := c.env.lookup(name)
+	if !ok || t == nil {
 		return nil
 	}
-	if t.Kind == KindUnion {
-		kept := make([]*Type, 0, len(t.Union))
-		for _, m := range t.Union {
-			if !Same(m, lit) {
-				kept = append(kept, m)
-			}
+	nt := narrow(t)
+	if Same(nt, t) {
+		return nil
+	}
+	return refinement{name: nt}
+}
+
+func (c *checker) refineKind(name string, k Kind, eq bool) refinement {
+	return c.narrowed(name, func(t *Type) *Type {
+		if eq {
+			return narrowToKind(t, k)
 		}
-		return NewUnion(kept...)
-	}
-	if Same(t, lit) {
-		return neverT
-	}
-	return t
+		return removeKind(t, k)
+	})
 }
 
-func (c *checker) refineTypeGuard(name, kindStr string, eq bool) refinement {
-	t, ok := c.env.lookup(name)
-	if !ok || t == nil {
-		return nil
-	}
-	k, ok := kindForTypeString(kindStr)
-	if !ok {
-		return nil
-	}
-	var nt *Type
-	if eq {
-		nt = narrowToKind(t, k)
-	} else {
-		nt = removeKind(t, k)
-	}
-	if Same(nt, t) {
-		return nil
-	}
-	return refinement{name: nt}
-}
-
-func (c *checker) refineNilGuard(name string, eq bool) refinement {
-	t, ok := c.env.lookup(name)
-	if !ok || t == nil {
-		return nil
-	}
-	var nt *Type
-	if eq {
-		nt = narrowToKind(t, KindNil)
-	} else {
-		nt = removeKind(t, KindNil)
-	}
-	if Same(nt, t) {
-		return nil
-	}
-	return refinement{name: nt}
+func (c *checker) refineLiteral(name string, lit *Type, eq bool) refinement {
+	return c.narrowed(name, func(t *Type) *Type {
+		if eq {
+			return narrowToLiteral(t, lit)
+		}
+		return removeLiteral(t, lit)
+	})
 }
 
 func (c *checker) applyRefinement(r refinement) {
@@ -291,70 +246,47 @@ func mergeRefine(a, b refinement) refinement {
 	return out
 }
 
-func narrowToKind(t *Type, k Kind) *Type {
-	if t == nil {
+// keepMembers returns the members of t, a union or a single type, that keep accepts.
+func keepMembers(t *Type, keep func(*Type) bool) *Type {
+	if t.Kind == KindUnion {
+		kept := make([]*Type, 0, len(t.Union))
+		for _, m := range t.Union {
+			if keep(m) {
+				kept = append(kept, m)
+			}
+		}
+		return NewUnion(kept...)
+	}
+	if keep(t) {
 		return t
 	}
-	switch t.Kind {
-	case KindAny, KindUnknown:
-		if p := primitiveForKind(k); p != nil {
+	return neverT
+}
+
+func isDynamic(t *Type) bool { return t == nil || t.Kind == KindAny || t.Kind == KindUnknown }
+
+func narrowToKind(t *Type, k Kind) *Type {
+	if isDynamic(t) {
+		if p := primitiveForKind(k); t != nil && p != nil {
 			return p
 		}
 		return t
-	case KindUnion:
-		kept := make([]*Type, 0, len(t.Union))
-		for _, m := range t.Union {
-			if baseKind(m) == k {
-				kept = append(kept, m)
-			}
-		}
-		return NewUnion(kept...)
 	}
-	if baseKind(t) == k {
-		return t
-	}
-	return neverT
+	return keepMembers(t, func(m *Type) bool { return baseKind(m) == k })
 }
 
 func removeKind(t *Type, k Kind) *Type {
-	if t == nil || t.Kind == KindAny || t.Kind == KindUnknown {
+	if isDynamic(t) {
 		return t
 	}
-	if t.Kind == KindUnion {
-		kept := make([]*Type, 0, len(t.Union))
-		for _, m := range t.Union {
-			if baseKind(m) != k {
-				kept = append(kept, m)
-			}
-		}
-		return NewUnion(kept...)
-	}
-	if baseKind(t) == k {
-		return neverT
-	}
-	return t
+	return keepMembers(t, func(m *Type) bool { return baseKind(m) != k })
 }
 
 func keepKinds(t *Type, kinds ...Kind) *Type {
-	if t == nil || t.Kind == KindAny || t.Kind == KindUnknown {
+	if isDynamic(t) {
 		return t
 	}
-	want := func(k Kind) bool {
-		return slices.Contains(kinds, k)
-	}
-	if t.Kind == KindUnion {
-		kept := make([]*Type, 0, len(t.Union))
-		for _, m := range t.Union {
-			if want(baseKind(m)) {
-				kept = append(kept, m)
-			}
-		}
-		return NewUnion(kept...)
-	}
-	if want(baseKind(t)) {
-		return t
-	}
-	return neverT
+	return keepMembers(t, func(m *Type) bool { return slices.Contains(kinds, baseKind(m)) })
 }
 
 func primitiveForKind(k Kind) *Type {

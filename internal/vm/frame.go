@@ -49,17 +49,16 @@ func (v *VM) localAt(f *CallFrame, i int) *Value {
 
 const framePoolMax = 256
 
-func (v *VM) acquireFrame(cl *Closure, base, top, nresults int, varargs []Value) *CallFrame {
+func (v *VM) acquireFrame(cl *Closure, base, nresults int, varargs []Value) *CallFrame {
 	n := len(v.framePool)
 	if n == 0 {
-		return &CallFrame{Closure: cl, Base: base, Top: top, NResults: nresults, Varargs: varargs}
+		return &CallFrame{Closure: cl, Base: base, NResults: nresults, Varargs: varargs}
 	}
 	f := v.framePool[n-1]
 	v.framePool = v.framePool[:n-1]
 	f.Closure = cl
 	f.IP = 0
 	f.Base = base
-	f.Top = top
 	f.NResults = nresults
 	f.Varargs = varargs
 	f.handlers = f.handlers[:0]

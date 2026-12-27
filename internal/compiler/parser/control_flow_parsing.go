@@ -15,13 +15,11 @@ func (p *Parser) parseIfStatement() ast.Statement {
 	stmt := &ast.IfStatement{BaseNode: baseAt(tok)}
 
 	cond := p.parseExpression()
-	if !p.curTokenIs(token.Then) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "if",
-			"expected 'then' after the condition, got "+describeToken(p.curToken),
-			"syntax: `if <cond> then <body> [elseif ...] [else ...] end`")
+	if !p.takeOr(token.Then, "if",
+		"expected 'then' after the condition",
+		"syntax: `if <cond> then <body> [elseif ...] [else ...] end`") {
 		return nil
 	}
-	p.nextToken()
 	body := p.parseBlock()
 	stmt.Clauses = append(stmt.Clauses, ast.IfClause{Condition: cond, Body: body})
 
@@ -29,13 +27,11 @@ func (p *Parser) parseIfStatement() ast.Statement {
 		elseifTok := p.curToken
 		p.nextToken()
 		c := p.parseExpression()
-		if !p.curTokenIs(token.Then) {
-			p.errorAt(p.curToken, errors.UnexpectedTokenError, "if",
-				"expected 'then' after 'elseif' condition, got "+describeToken(p.curToken),
-				fmt.Sprintf("the 'elseif' on line %d needs a 'then' before its body", elseifTok.Line))
+		if !p.takeOr(token.Then, "if",
+			"expected 'then' after 'elseif' condition",
+			fmt.Sprintf("the 'elseif' on line %d needs a 'then' before its body", elseifTok.Line)) {
 			return nil
 		}
-		p.nextToken()
 		b := p.parseBlock()
 		stmt.Clauses = append(stmt.Clauses, ast.IfClause{Condition: c, Body: b})
 	}
@@ -60,13 +56,11 @@ func (p *Parser) parseWhileStatement() ast.Statement {
 	p.nextToken()
 
 	cond := p.parseExpression()
-	if !p.curTokenIs(token.Do) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "while",
-			"expected 'do' after the condition, got "+describeToken(p.curToken),
-			"syntax: `while <cond> do <body> end`")
+	if !p.takeOr(token.Do, "while",
+		"expected 'do' after the condition",
+		"syntax: `while <cond> do <body> end`") {
 		return nil
 	}
-	p.nextToken()
 	p.loopDepth++
 	body := p.parseBlock()
 	p.loopDepth--
@@ -118,8 +112,8 @@ func (p *Parser) parseForStatement() ast.Statement {
 	p.nextToken()
 
 	if !p.curTokenIs(token.Ident) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "for",
-			"expected loop-variable name after 'for', got "+describeToken(p.curToken),
+		p.unexpected("for",
+			"expected loop-variable name after 'for'",
 			"syntax: `for i = 1, 10 do ... end` (numeric) or `for k, v in pairs(t) do ... end` (generic)")
 		return nil
 	}
@@ -142,26 +136,22 @@ func (p *Parser) parseForStatement() ast.Statement {
 func (p *Parser) parseNumericFor(tok token.Token, name string) ast.Statement {
 	p.nextToken()
 	start := p.parseExpression()
-	if !p.curTokenIs(token.Comma) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "for",
-			"expected ',' after the start expression in numeric 'for', got "+describeToken(p.curToken),
-			"syntax: `for "+name+" = <start>, <stop>[, <step>] do ... end`")
+	if !p.takeOr(token.Comma, "for",
+		"expected ',' after the start expression in numeric 'for'",
+		"syntax: `for "+name+" = <start>, <stop>[, <step>] do ... end`") {
 		return nil
 	}
-	p.nextToken()
 	limit := p.parseExpression()
 	var step ast.Expression
 	if p.curTokenIs(token.Comma) {
 		p.nextToken()
 		step = p.parseExpression()
 	}
-	if !p.curTokenIs(token.Do) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "for",
-			"expected 'do' after the numeric 'for' header, got "+describeToken(p.curToken),
-			"syntax: `for "+name+" = <start>, <stop>[, <step>] do ... end`")
+	if !p.takeOr(token.Do, "for",
+		"expected 'do' after the numeric 'for' header",
+		"syntax: `for "+name+" = <start>, <stop>[, <step>] do ... end`") {
 		return nil
 	}
-	p.nextToken()
 	p.loopDepth++
 	body := p.parseBlock()
 	p.loopDepth--
@@ -187,29 +177,25 @@ func (p *Parser) parseGenericFor(tok token.Token, firstName string) ast.Statemen
 	for p.curTokenIs(token.Comma) {
 		p.nextToken()
 		if !p.curTokenIs(token.Ident) {
-			p.errorAt(p.curToken, errors.UnexpectedTokenError, "for",
-				"expected another loop-variable name after ',', got "+describeToken(p.curToken),
+			p.unexpected("for",
+				"expected another loop-variable name after ','",
 				"in a generic-for, all names go before `in`: `for k, v in pairs(t) do ... end`")
 			return nil
 		}
 		names = append(names, p.curToken.Literal)
 		p.nextToken()
 	}
-	if !p.curTokenIs(token.In) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "for",
-			"expected 'in' after generic-for variables, got "+describeToken(p.curToken),
-			"syntax: `for k, v in pairs(t) do ... end`")
+	if !p.takeOr(token.In, "for",
+		"expected 'in' after generic-for variables",
+		"syntax: `for k, v in pairs(t) do ... end`") {
 		return nil
 	}
-	p.nextToken()
 	exprs := p.parseExpressionList()
-	if !p.curTokenIs(token.Do) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "for",
-			"expected 'do' after the generic-for expression, got "+describeToken(p.curToken),
-			"syntax: `for k, v in pairs(t) do ... end`")
+	if !p.takeOr(token.Do, "for",
+		"expected 'do' after the generic-for expression",
+		"syntax: `for k, v in pairs(t) do ... end`") {
 		return nil
 	}
-	p.nextToken()
 	p.loopDepth++
 	body := p.parseBlock()
 	p.loopDepth--

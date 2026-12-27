@@ -25,8 +25,7 @@ func (g *Generator) compileTryCatch(is *InstructionSet, s *ast.TryCatchStatement
 	catchAnchor := &anchor{}
 	doneAnchor := &anchor{}
 
-	t := is.define(Try, s.Line(), catchAnchor)
-	g.current.recordPending(t)
+	is.define(Try, s.Line(), catchAnchor)
 
 	g.current.tryDepth++
 	g.nextTryRegion++
@@ -37,8 +36,7 @@ func (g *Generator) compileTryCatch(is *InstructionSet, s *ast.TryCatchStatement
 	g.current.tryDepth--
 
 	is.define(EndTry, s.Line(), 1)
-	j := is.define(Jump, s.Line(), doneAnchor)
-	g.current.recordPending(j)
+	is.define(Jump, s.Line(), doneAnchor)
 
 	catchAnchor.line = is.count
 	// An error can leave the body from inside a nested block, before that
@@ -46,8 +44,7 @@ func (g *Generator) compileTryCatch(is *InstructionSet, s *ast.TryCatchStatement
 	if len(is.Protos) > bodyProtos {
 		is.define(CloseUpvalues, s.Line(), bodyBase)
 	}
-	catchBase := g.current.locals.nextSlot
-	catchProtos := len(is.Protos)
+	catchBase, catchProtos := g.current.locals.nextSlot, len(is.Protos)
 	g.openScope()
 	if s.CatchVar != nil {
 		slot := g.current.locals.define(s.CatchVar.Name)
@@ -56,11 +53,7 @@ func (g *Generator) compileTryCatch(is *InstructionSet, s *ast.TryCatchStatement
 		is.define(Pop, s.Line(), 1)
 	}
 	g.compileBlock(is, s.Catch)
-	declared := g.current.locals.nextSlot > catchBase
-	g.closeScope(is, s.Line())
-	if declared && len(is.Protos) > catchProtos {
-		is.define(CloseUpvalues, s.Line(), catchBase)
-	}
+	g.closeCapturingScope(is, s.Line(), catchBase, catchProtos)
 
 	doneAnchor.line = is.count
 }

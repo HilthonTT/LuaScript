@@ -13,12 +13,10 @@ func (g *Generator) compileIf(is *InstructionSet, s *ast.IfStatement) {
 	for i, c := range s.Clauses {
 		g.compileExpression(is, c.Condition)
 		nextAnchor := &anchor{}
-		jf := is.define(JumpIfFalse, s.Line(), nextAnchor)
-		g.current.recordPending(jf)
+		is.define(JumpIfFalse, s.Line(), nextAnchor)
 		g.compileScopedBlock(is, c.Body, s.Line())
 		if i < len(s.Clauses)-1 || s.Else != nil {
-			j := is.define(Jump, s.Line(), endAnchor)
-			g.current.recordPending(j)
+			is.define(Jump, s.Line(), endAnchor)
 		}
 		nextAnchor.line = is.count
 	}
@@ -34,26 +32,28 @@ func (g *Generator) emitLoopClose(is *InstructionSet, baseSlot, protosBefore, li
 	}
 }
 
-func (g *Generator) compileWhile(is *InstructionSet, s *ast.WhileStatement) {
-	topAnchor := &anchor{line: is.count}
-	g.compileExpression(is, s.Condition)
-	exitAnchor := &anchor{}
-	jf := is.define(JumpIfFalse, s.Line(), exitAnchor)
-	g.current.recordPending(jf)
-
-	closeBase := g.current.locals.nextSlot
+// compileLoopBody compiles body, then the instructions emitted by next, which
+// jump back to it. Both ways out close the upvalues from slot base up.
+func (g *Generator) compileLoopBody(is *InstructionSet, body *ast.Block, line, base int, exit *anchor, next func()) {
 	protos := len(is.Protos)
-	contAnchor := &anchor{}
-	g.pushLoop(&loopFrame{breakAnchor: exitAnchor, continueAnchor: contAnchor})
-	g.compileBlock(is, s.Body)
+	cont := &anchor{}
+	g.pushLoop(&loopFrame{breakAnchor: exit, continueAnchor: cont})
+	g.compileBlock(is, body)
 	g.popLoop()
-	contAnchor.line = is.count
-	g.emitLoopClose(is, closeBase, protos, s.Line())
+	cont.line = is.count
+	g.emitLoopClose(is, base, protos, line)
+	next()
+	exit.line = is.count
+	g.emitLoopClose(is, base, protos, line)
+}
 
-	jb := is.define(Jump, s.Line(), topAnchor)
-	g.current.recordPending(jb)
-	exitAnchor.line = is.count
-	g.emitLoopClose(is, closeBase, protos, s.Line())
+func (g *Generator) compileWhile(is *InstructionSet, s *ast.WhileStatement) {
+	top, exit := &anchor{line: is.count}, &anchor{}
+	g.compileExpression(is, s.Condition)
+	is.define(JumpIfFalse, s.Line(), exit)
+	g.compileLoopBody(is, s.Body, s.Line(), g.current.locals.nextSlot, exit, func() {
+		is.define(Jump, s.Line(), top)
+	})
 }
 
 func (g *Generator) compileRepeat(is *InstructionSet, s *ast.RepeatStatement) {
@@ -90,8 +90,7 @@ func (g *Generator) compileRepeat(is *InstructionSet, s *ast.RepeatStatement) {
 	g.popLoop()
 
 	g.emitLoopClose(is, closeBase, protos, s.Line())
-	jb := is.define(JumpIfFalse, s.Line(), topAnchor)
-	g.current.recordPending(jb)
+	is.define(JumpIfFalse, s.Line(), topAnchor)
 	exitAnchor.line = is.count
 	g.emitLoopClose(is, closeBase, protos, s.Line())
 }
@@ -114,23 +113,12 @@ func (g *Generator) compileNumericFor(is *InstructionSet, s *ast.NumericForState
 	is.define(SetLocal, s.Line(), indexSlot+1)
 	is.define(SetLocal, s.Line(), indexSlot)
 
-	exitAnchor := &anchor{}
-	fp := is.define(ForPrep, s.Line(), indexSlot, exitAnchor)
-	g.current.recordPending(fp)
-
+	exit := &anchor{}
+	is.define(ForPrep, s.Line(), indexSlot, exit)
 	bodyTop := &anchor{line: is.count}
-	protos := len(is.Protos)
-	contAnchor := &anchor{}
-	g.pushLoop(&loopFrame{breakAnchor: exitAnchor, continueAnchor: contAnchor})
-	g.compileBlock(is, s.Body)
-	g.popLoop()
-	contAnchor.line = is.count
-	g.emitLoopClose(is, varSlot, protos, s.Line())
-
-	fl := is.define(ForLoop, s.Line(), indexSlot, bodyTop)
-	g.current.recordPending(fl)
-	exitAnchor.line = is.count
-	g.emitLoopClose(is, varSlot, protos, s.Line())
+	g.compileLoopBody(is, s.Body, s.Line(), varSlot, exit, func() {
+		is.define(ForLoop, s.Line(), indexSlot, bodyTop)
+	})
 
 	g.closeScope(is, s.Line())
 }
@@ -156,84 +144,50 @@ func (g *Generator) compileGenericFor(is *InstructionSet, s *ast.GenericForState
 		g.current.locals.define(n)
 	}
 
-	exitAnchor := &anchor{}
-	tforAnchor := &anchor{}
-	jp := is.define(Jump, s.Line(), tforAnchor)
-	g.current.recordPending(jp)
-
+	advance := &anchor{}
+	is.define(Jump, s.Line(), advance)
 	bodyTop := &anchor{line: is.count}
-	protos := len(is.Protos)
-	contAnchor := &anchor{}
-	g.pushLoop(&loopFrame{breakAnchor: exitAnchor, continueAnchor: contAnchor})
-	g.compileBlock(is, s.Body)
-	g.popLoop()
-	contAnchor.line = is.count
-	g.emitLoopClose(is, firstVarSlot, protos, s.Line())
-
-	tforAnchor.line = is.count
-	tcall := is.define(TForCall, s.Line(), hiddenBase, len(s.Names))
-	_ = tcall
-	tloop := is.define(TForLoop, s.Line(), hiddenBase, bodyTop)
-	g.current.recordPending(tloop)
-	exitAnchor.line = is.count
-	g.emitLoopClose(is, firstVarSlot, protos, s.Line())
+	g.compileLoopBody(is, s.Body, s.Line(), firstVarSlot, &anchor{}, func() {
+		advance.line = is.count
+		is.define(TForCall, s.Line(), hiddenBase, len(s.Names))
+		is.define(TForLoop, s.Line(), hiddenBase, bodyTop)
+	})
 
 	g.closeScope(is, s.Line())
 }
 
 func (g *Generator) compileReturn(is *InstructionSet, s *ast.ReturnStatement) {
 	n := len(s.Values)
-	if n == 0 {
-		is.define(Return, s.Line(), 0)
-		return
+	if g.compileExpressionList(is, s.Values) {
+		n = -1
 	}
-	for i := 0; i < n-1; i++ {
-		g.compileExpression(is, s.Values[i])
-	}
-	last := s.Values[n-1]
-	if isMultiValue(last) {
-		g.compileExpressionMulti(is, last, -1)
-		is.define(Return, s.Line(), -1)
-		return
-	}
-	g.compileExpression(is, last)
 	is.define(Return, s.Line(), n)
 }
 
-func (g *Generator) compileBreak(is *InstructionSet, s *ast.BreakStatement) {
+// compileLoopExit compiles `break` or `continue`, first closing the
+// to-be-closed variables and try regions that the jump leaves.
+func (g *Generator) compileLoopExit(is *InstructionSet, line int, isContinue bool) {
 	if len(g.current.loops) == 0 {
 		return
 	}
 	frame := g.current.loops[len(g.current.loops)-1]
-	if n := g.exitTBCDepth(frame); n > 0 {
-		is.define(CloseTBC, s.Line(), n)
+	target := frame.breakAnchor
+	if isContinue {
+		target = frame.continueAnchor
 	}
-	if n := g.exitTryDepth(frame); n > 0 {
-		is.define(EndTry, s.Line(), n)
-	}
-	j := is.define(Jump, s.Line(), frame.breakAnchor)
-	g.current.recordPending(j)
-}
-
-func (g *Generator) compileContinue(is *InstructionSet, s *ast.ContinueStatement) {
-	if len(g.current.loops) == 0 {
-		return
-	}
-	frame := g.current.loops[len(g.current.loops)-1]
-	if frame.isRepeat {
+	if isContinue && frame.isRepeat {
 		n := len(g.current.locals.scopes[frame.repeatScopeIdx].bindings)
 		if frame.minContinueBindings < 0 || n < frame.minContinueBindings {
 			frame.minContinueBindings = n
 		}
 	}
-	if n := g.exitTBCDepth(frame); n > 0 {
-		is.define(CloseTBC, s.Line(), n)
+	if n := g.current.tbcDepth - frame.tbcDepth; n > 0 {
+		is.define(CloseTBC, line, n)
 	}
-	if n := g.exitTryDepth(frame); n > 0 {
-		is.define(EndTry, s.Line(), n)
+	if n := g.current.tryDepth - frame.tryDepth; n > 0 {
+		is.define(EndTry, line, n)
 	}
-	j := is.define(Jump, s.Line(), frame.continueAnchor)
-	g.current.recordPending(j)
+	is.define(Jump, line, target)
 }
 
 func (g *Generator) checkRepeatContinueLocals(is *InstructionSet, frame *loopFrame, condStart, condProtos, line int) {
@@ -306,8 +260,7 @@ func (g *Generator) compileGoto(is *InstructionSet, s *ast.GotoStatement) {
 		p.closeUpv = is.define(CloseUpvalues, s.Line(), slot)
 	}
 	p.anchor = &anchor{}
-	j := is.define(Jump, s.Line(), p.anchor)
-	g.current.recordPending(j)
+	is.define(Jump, s.Line(), p.anchor)
 	g.current.pendingGotos = append(g.current.pendingGotos, p)
 }
 
@@ -317,11 +270,11 @@ func (g *Generator) compileGoto(is *InstructionSet, s *ast.GotoStatement) {
 func patchForwardGoto(p pendingGoto, lbl labelInfo) {
 	if p.closeTBC != nil {
 		if n := p.tbcDepth - lbl.tbcDepth; n > 0 {
-			setIntParam(p.closeTBC, n)
+			p.closeTBC.setA(n)
 		}
 	}
 	if p.closeUpv != nil && lbl.slot < p.slot {
-		setIntParam(p.closeUpv, lbl.slot)
+		p.closeUpv.setA(lbl.slot)
 	}
 }
 
@@ -335,11 +288,6 @@ func (g *Generator) checkGotoLocals(p pendingGoto) {
 			return
 		}
 	}
-}
-
-func setIntParam(ins *Instruction, n int) {
-	ins.A = int32(n)
-	ins.Params = []any{n}
 }
 
 func (g *Generator) checkGotoTryRegions(label string, line int, gotoRegions, labelRegions []int) {

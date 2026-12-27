@@ -100,6 +100,35 @@ func (v *VM) loadActiveFrom(t *Thread) {
 	}
 }
 
+// switchTo runs co, passing it values, until it yields or ends.
+func (v *VM) switchTo(co *Coroutine, values []Value) yieldMsg {
+	prev := v.currentCo
+	prevThread := v.activeThread()
+	v.saveActiveTo(prevThread)
+	v.loadActiveFrom(co.thread)
+	v.currentCo = co
+	co.status = "running"
+	if prev != nil {
+		// The resumer is suspended on us, not yielded: Lua calls that "normal".
+		prev.status = "normal"
+	}
+
+	if !co.started {
+		co.started = true
+		go co.goroutineBody(v)
+	}
+	co.resumeCh <- values
+	msg := <-co.yieldCh
+
+	v.saveActiveTo(co.thread)
+	v.loadActiveFrom(prevThread)
+	v.currentCo = prev
+	if prev != nil {
+		prev.status = "running"
+	}
+	return msg
+}
+
 func registerCoroutineLibrary(v *VM) {
 	mod := NewTable(0, 8)
 	mod.Set("create", &GoFunc{Name: "coroutine.create", Fn: builtinCoroutineCreate})
@@ -169,32 +198,7 @@ func builtinCoroutineResume(v *VM, args []Value) []Value {
 	v.coDepth++
 	defer func() { v.coDepth-- }()
 
-	prev := v.currentCo
-	prevThread := v.activeThread()
-	v.saveActiveTo(prevThread)
-	v.loadActiveFrom(co.thread)
-	v.currentCo = co
-	co.status = "running"
-	if prev != nil {
-		// The resumer is suspended on us, not yielded: Lua calls that "normal".
-		prev.status = "normal"
-	}
-
-	if !co.started {
-		co.started = true
-		go co.goroutineBody(v)
-	}
-
-	co.resumeCh <- args[1:]
-	msg := <-co.yieldCh
-
-	v.saveActiveTo(co.thread)
-	v.loadActiveFrom(prevThread)
-	v.currentCo = prev
-	if prev != nil {
-		prev.status = "running"
-	}
-
+	msg := v.switchTo(co, args[1:])
 	if msg.done {
 		co.status = "dead"
 	} else {
@@ -237,16 +241,8 @@ func builtinCoroutineWrap(v *VM, args []Value) []Value {
 		Name: "coroutine.wrap:fn",
 		Fn: func(vm *VM, callArgs []Value) []Value {
 			results := builtinCoroutineResume(vm, append([]Value{co}, callArgs...))
-			if len(results) == 0 {
-				return nil
-			}
-			ok, _ := results[0].(bool)
-			if !ok {
-				var ev Value = "error in coroutine"
-				if len(results) > 1 {
-					ev = results[1]
-				}
-				panic(luaError{value: ev})
+			if results[0] == false {
+				panic(luaError{value: results[1]})
 			}
 			return results[1:]
 		},
@@ -288,25 +284,7 @@ func builtinCoroutineClose(v *VM, args []Value) []Value {
 		return []Value{true}
 	}
 
-	prev := v.currentCo
-	prevThread := v.activeThread()
-	v.saveActiveTo(prevThread)
-	v.loadActiveFrom(co.thread)
-	v.currentCo = co
-	co.status = "running"
-	if prev != nil {
-		prev.status = "normal"
-	}
-
-	co.resumeCh <- []Value{closeSignal{}}
-	msg := <-co.yieldCh
-
-	v.saveActiveTo(co.thread)
-	v.loadActiveFrom(prevThread)
-	v.currentCo = prev
-	if prev != nil {
-		prev.status = "running"
-	}
+	msg := v.switchTo(co, []Value{closeSignal{}})
 	co.status = "dead"
 
 	if msg.failed {

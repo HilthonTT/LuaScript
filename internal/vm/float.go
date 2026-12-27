@@ -110,24 +110,6 @@ func parseHexInt(s string) (int64, bool) {
 	return parseIntBase(sign+digits, 16)
 }
 
-func floatArith(a, b float64, op string) Value {
-	switch op {
-	case "+":
-		return a + b
-	case "-":
-		return a - b
-	case "*":
-		return a * b
-	case "%":
-		m := math.Mod(a, b)
-		if m != 0 && (m < 0) != (b < 0) {
-			m += b
-		}
-		return m
-	}
-	panic("internal: floatArith op " + op)
-}
-
 // log10 is math.Log10, exact for powers of ten as in C.
 func log10(x float64) float64 {
 	l := math.Log10(x)

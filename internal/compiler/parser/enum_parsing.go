@@ -13,8 +13,8 @@ func (p *Parser) parseEnumStatement() *ast.EnumStatement {
 	stmt := &ast.EnumStatement{BaseNode: baseAt(enumTok)}
 
 	if !p.expectPeek(token.Ident) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "enum",
-			"expected an identifier after 'enum', got "+describeToken(p.curToken),
+		p.unexpected("enum",
+			"expected an identifier after 'enum'",
 			"syntax: enum Name VARIANT, VARIANT, ... end")
 		return nil
 	}
@@ -38,8 +38,8 @@ func (p *Parser) parseEnumStatement() *ast.EnumStatement {
 		}
 
 		if !p.curTokenIs(token.Ident) {
-			p.errorAt(p.curToken, errors.UnexpectedTokenError, "enum",
-				"expected a variant identifier or 'end', got "+describeToken(p.curToken),
+			p.unexpected("enum",
+				"expected a variant identifier or 'end'",
 				"variants are bare identifiers separated by commas: `RED, GREEN, BLUE`")
 			return nil
 		}
@@ -100,12 +100,10 @@ func (p *Parser) parseEnumVariantPayload(variant string) ([]ast.TypeNode, bool) 
 		}
 		p.nextToken()
 	}
-	if !p.curTokenIs(token.RParen) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "enum",
-			"expected ')' to close the payload of variant '"+variant+"', got "+describeToken(p.curToken),
-			"payloads look like `Circle(number)` or `Rect(number, number)`")
+	if !p.takeOr(token.RParen, "enum",
+		"expected ')' to close the payload of variant '"+variant+"'",
+		"payloads look like `Circle(number)` or `Rect(number, number)`") {
 		return nil, false
 	}
-	p.nextToken()
 	return payload, true
 }

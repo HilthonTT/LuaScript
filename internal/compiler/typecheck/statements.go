@@ -41,7 +41,7 @@ func (c *checker) walkStatement(s ast.Statement) {
 		c.env.push()
 		c.widenLoopAssigned(n.Body)
 		c.walkBlock(n.Body)
-		if blockHasDirectContinue(n.Body) {
+		if n.Body != nil && hasDirectContinue(n.Body) {
 			c.env.dropRefinedInTop()
 		}
 		c.walkExpressionDiscard(n.Condition)

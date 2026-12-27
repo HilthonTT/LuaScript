@@ -200,6 +200,31 @@ func (p *Parser) expectCur(t token.Type) bool {
 	return false
 }
 
+// take consumes the current token if it is a t, and otherwise reports it.
+func (p *Parser) take(t token.Type) bool {
+	if !p.expectCur(t) {
+		return false
+	}
+	p.nextToken()
+	return true
+}
+
+// takeOr is take with a message of its own; see unexpected.
+func (p *Parser) takeOr(t token.Type, construct, expected, hint string) bool {
+	if !p.curTokenIs(t) {
+		p.unexpected(construct, expected, hint)
+		return false
+	}
+	p.nextToken()
+	return true
+}
+
+// unexpected reports the current token where the source needed what expected says.
+func (p *Parser) unexpected(construct, expected, hint string) {
+	p.errorAt(p.curToken, errors.UnexpectedTokenError, construct,
+		expected+", got "+describeToken(p.curToken), hint)
+}
+
 func (p *Parser) peekError(t token.Type) {
 	cat := errors.UnexpectedTokenError
 	if p.peekTokenIs(token.EOF) {
@@ -282,60 +307,8 @@ func describeTokenType(t token.Type) string {
 		return "interpolated string"
 	case token.Ident:
 		return "identifier"
-	case token.True:
-		return "'true'"
-	case token.False:
-		return "'false'"
-	case token.Nil:
-		return "'nil'"
-	case token.If:
-		return "'if'"
-	case token.ElseIf:
-		return "'elseif'"
-	case token.Else:
-		return "'else'"
-	case token.Then:
-		return "'then'"
-	case token.End:
-		return "'end'"
-	case token.Do:
-		return "'do'"
-	case token.While:
-		return "'while'"
-	case token.Repeat:
-		return "'repeat'"
-	case token.Until:
-		return "'until'"
-	case token.For:
-		return "'for'"
-	case token.In:
-		return "'in'"
-	case token.Function:
-		return "'function'"
-	case token.Local:
-		return "'local'"
-	case token.Return:
-		return "'return'"
-	case token.Break:
-		return "'break'"
-	case token.Goto:
-		return "'goto'"
-	case token.Match:
-		return "'match'"
-	case token.Try:
-		return "'try'"
-	case token.Catch:
-		return "'catch'"
-	case token.Throw:
-		return "'throw'"
-	case token.And:
-		return "'and'"
-	case token.Or:
-		return "'or'"
-	case token.Not:
-		return "'not'"
 	}
-	return "'" + string(t) + "'"
+	return "'" + strings.ToLower(string(t)) + "'"
 }
 
 func baseAt(tok token.Token) ast.BaseNode {

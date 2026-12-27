@@ -16,7 +16,6 @@ type CallFrame struct {
 	Closure  *Closure
 	IP       int
 	Base     int
-	Top      int
 	NResults int
 	Varargs  []Value
 	Deferred []*Closure

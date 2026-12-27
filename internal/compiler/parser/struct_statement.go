@@ -13,8 +13,8 @@ func (p *Parser) parseStructStatement() ast.Statement {
 	p.nextToken()
 
 	if !p.curTokenIs(token.Ident) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "struct",
-			"expected a name after 'struct', got "+describeToken(p.curToken),
+		p.unexpected("struct",
+			"expected a name after 'struct'",
 			"syntax: "+structSyntax)
 		return nil
 	}
@@ -28,20 +28,16 @@ func (p *Parser) parseStructStatement() ast.Statement {
 	p.structNames[stmt.Name.Name] = true
 	p.nextToken()
 
-	if p.curTokenIs(token.LT) {
-		stmt.TypeParams = p.parseTypeParams()
-		if p.error != nil {
-			return nil
-		}
-	}
-
-	if !p.curTokenIs(token.LBrace) {
-		p.errorAt(p.curToken, errors.UnexpectedTokenError, "struct",
-			"expected '{' to open the field list, got "+describeToken(p.curToken),
-			"syntax: "+structSyntax)
+	stmt.TypeParams = p.optionalTypeParams()
+	if p.error != nil {
 		return nil
 	}
-	p.nextToken()
+
+	if !p.takeOr(token.LBrace, "struct",
+		"expected '{' to open the field list",
+		"syntax: "+structSyntax) {
+		return nil
+	}
 
 	seen := map[string]bool{}
 	for !p.curTokenIs(token.RBrace) {
@@ -53,8 +49,8 @@ func (p *Parser) parseStructStatement() ast.Statement {
 		}
 
 		if !p.curTokenIs(token.Ident) {
-			p.errorAt(p.curToken, errors.UnexpectedTokenError, "struct",
-				"expected a field name, got "+describeToken(p.curToken),
+			p.unexpected("struct",
+				"expected a field name",
 				"each field is `name: Type`, separated by ',' or ';'")
 			return nil
 		}
@@ -68,13 +64,11 @@ func (p *Parser) parseStructStatement() ast.Statement {
 		seen[name] = true
 		p.nextToken()
 
-		if !p.curTokenIs(token.Colon) {
-			p.errorAt(p.curToken, errors.UnexpectedTokenError, "struct",
-				"expected ':' after field name '"+name+"', got "+describeToken(p.curToken),
-				"struct fields are always typed: `"+name+": number`")
+		if !p.takeOr(token.Colon, "struct",
+			"expected ':' after field name '"+name+"'",
+			"struct fields are always typed: `"+name+": number`") {
 			return nil
 		}
-		p.nextToken()
 
 		fieldType := p.parseType()
 		if fieldType == nil {

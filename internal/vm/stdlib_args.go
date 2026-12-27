@@ -1,6 +1,9 @@
 package vm
 
-import "reflect"
+import (
+	"reflect"
+	"strconv"
+)
 
 func describeBadArg(v Value) string {
 	base := TypeName(v)
@@ -66,7 +69,7 @@ func StringArg(name string, n int, args []Value) string {
 	}
 	if i, f, isInt, ok := ToNumber(args[n-1]); ok {
 		if isInt {
-			return formatInteger(i)
+			return strconv.FormatInt(i, 10)
 		}
 		return formatFloat(f)
 	}
@@ -82,17 +85,6 @@ func TableArg(name string, n int, args []Value) *Table {
 		panic(Errorf("bad argument #%d to '%s' (table expected, got %s)", n, name, describeBadArg(args[n-1])))
 	}
 	return t
-}
-
-func ClosureArg(name string, n int, args []Value) *Closure {
-	if n < 1 || n > len(args) {
-		panic(Errorf("bad argument #%d to '%s' (function expected)", n, name))
-	}
-	cl, ok := args[n-1].(*Closure)
-	if !ok {
-		panic(Errorf("bad argument #%d to '%s' (function expected, got %s)", n, name, describeBadArg(args[n-1])))
-	}
-	return cl
 }
 
 func CoroutineArg(name string, n int, args []Value) *Coroutine {

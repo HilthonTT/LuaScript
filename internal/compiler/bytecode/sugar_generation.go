@@ -34,89 +34,29 @@ func (g *Generator) chainHasOptional(e ast.Expression) bool {
 	return false
 }
 
-func (g *Generator) compileOptionalChain(is *InstructionSet, e ast.Expression) {
-	end := &anchor{}
-	g.compileChainLink(is, e, end)
-	end.line = is.count
-}
-
+// compileChainLink compiles one link of an optional chain; a nil at a `?.`
+// jumps to end, leaving that nil as the value of the whole chain.
 func (g *Generator) compileChainLink(is *InstructionSet, e ast.Expression, end *anchor) {
+	guard := func(optional bool) {
+		if optional {
+			is.define(JumpIfNil, e.Line(), end)
+		}
+	}
 	switch n := e.(type) {
 	case *ast.IndexExpression:
-		g.compileChainSpine(is, n.Object, end)
-		if n.Optional {
-			g.emitNilGuard(is, n.Line(), end)
-		}
-		if n.IsDot {
-			if s, ok := n.Index.(*ast.StringLiteral); ok {
-				is.define(GetField, n.Line(), s.Value)
-				return
-			}
-		}
-		g.compileExpression(is, n.Index)
-		is.define(GetTable, n.Line())
-
+		g.compileChainLink(is, n.Object, end)
+		guard(n.Optional)
+		g.emitIndex(is, n)
 	case *ast.MethodCallExpression:
-		g.compileChainSpine(is, n.Object, end)
-		if n.Optional {
-			g.emitNilGuard(is, n.Line(), end)
-		}
-		variadic := len(n.Args) > 0 && isMultiValue(n.Args[len(n.Args)-1])
-		if variadic {
-			is.define(MarkArgs, n.Line())
-		}
-		is.define(Self, n.Line(), n.Method)
-		g.compileCallArgs(is, n.Args, n.Line())
-		if variadic {
-			is.define(Call, n.Line(), -1, 1)
-			return
-		}
-		is.define(Call, n.Line(), len(n.Args)+1, 1)
-
+		g.compileChainLink(is, n.Object, end)
+		guard(n.Optional)
+		g.emitCall(is, n.Line(), n.Method, n.Args, 1)
 	case *ast.CallExpression:
-		g.compileChainSpine(is, n.Func, end)
-		variadic := len(n.Args) > 0 && isMultiValue(n.Args[len(n.Args)-1])
-		if variadic {
-			is.define(MarkArgs, n.Line())
-		}
-		g.compileCallArgs(is, n.Args, n.Line())
-		nargs := len(n.Args)
-		if variadic {
-			nargs = -1
-		}
-		is.define(Call, n.Line(), nargs, 1)
-
+		g.compileChainLink(is, n.Func, end)
+		g.emitCall(is, n.Line(), "", n.Args, 1)
 	default:
 		g.compileExpression(is, e)
 	}
-}
-
-func (g *Generator) compileChainSpine(is *InstructionSet, e ast.Expression, end *anchor) {
-	switch e.(type) {
-	case *ast.IndexExpression, *ast.MethodCallExpression, *ast.CallExpression:
-		g.compileChainLink(is, e, end)
-	default:
-		g.compileExpression(is, e)
-	}
-}
-
-func (g *Generator) emitNilGuard(is *InstructionSet, line int, end *anchor) {
-	jn := is.define(JumpIfNil, line, end)
-	g.current.recordPending(jn)
-}
-
-func (g *Generator) compileCoalesce(is *InstructionSet, e *ast.BinaryExpression) {
-	g.compileExpression(is, e.Left)
-	useRight := &anchor{}
-	jn := is.define(JumpIfNil, e.Line(), useRight)
-	g.current.recordPending(jn)
-	end := &anchor{}
-	j := is.define(Jump, e.Line(), end)
-	g.current.recordPending(j)
-	useRight.line = is.count
-	is.define(Pop, e.Line(), 1)
-	g.compileExpression(is, e.Right)
-	end.line = is.count
 }
 
 func tableHasSpread(t *ast.TableConstructor) bool {
@@ -145,19 +85,9 @@ func (g *Generator) compileSpreadTable(is *InstructionSet, t *ast.TableConstruct
 		case f.Key == nil:
 			multi := i == lastIdx && isMultiValue(f.Value)
 			g.emitMergeCall(is, line, pushGlobal, slot, posSlot, f.Value, multi)
-		case f.IsBracketed:
-			is.define(GetLocal, line, slot)
-			g.compileExpression(is, f.Key)
-			g.compileExpression(is, f.Value)
-			is.define(SetTable, line)
 		default:
-			ident, ok := f.Key.(*ast.Identifier)
-			if !ok {
-				panic("table record key must be *ast.Identifier")
-			}
 			is.define(GetLocal, line, slot)
-			g.compileExpression(is, f.Value)
-			is.define(SetField, line, ident.Name)
+			g.emitKeyedField(is, line, f)
 		}
 	}
 	is.define(GetLocal, line, slot)
@@ -170,20 +100,18 @@ func (g *Generator) emitMergeCall(is *InstructionSet, line int, global string, s
 	}
 	is.define(GetLocal, line, slot)
 	is.define(GetLocal, line, posSlot)
-	nargs := 3
+	nargs, nresults := 3, 1
 	if multi {
-		g.compileExpressionMulti(is, value, -1)
-		nargs = -1
-	} else {
-		g.compileExpression(is, value)
+		nargs, nresults = -1, -1
 	}
+	g.compileExpressionMulti(is, value, nresults)
 	is.define(Call, line, nargs, 1)
 	is.define(SetLocal, line, posSlot)
 }
 
 func (g *Generator) compileLocalDestructure(is *InstructionSet, s *ast.LocalDestructureStatement) {
 	line := s.Line()
-	g.emitValue(is, s.Value)
+	g.compileExpression(is, s.Value)
 	srcSlot := g.current.locals.define("(destructure src)")
 	is.define(SetLocal, line, srcSlot)
 
@@ -212,11 +140,7 @@ func (g *Generator) compileLocalDestructure(is *InstructionSet, s *ast.LocalDest
 			g.emitNilDefault(is, line, b.Default)
 		}
 
-		if g.isReplTopLevel() {
-			is.define(SetGlobal, line, b.Bind)
-			continue
-		}
-		is.define(SetLocal, line, g.current.locals.define(b.Bind))
+		g.bindName(is, line, b.Bind)
 	}
 }
 
@@ -235,13 +159,12 @@ func (g *Generator) emitKeyList(is *InstructionSet, line int, binds []ast.Destru
 	}
 }
 
+// emitNilDefault replaces a nil on top of the stack with the value of def.
 func (g *Generator) emitNilDefault(is *InstructionSet, line int, def ast.Expression) {
 	useDefault := &anchor{}
-	jn := is.define(JumpIfNil, line, useDefault)
-	g.current.recordPending(jn)
+	is.define(JumpIfNil, line, useDefault)
 	end := &anchor{}
-	j := is.define(Jump, line, end)
-	g.current.recordPending(j)
+	is.define(Jump, line, end)
 	useDefault.line = is.count
 	is.define(Pop, line, 1)
 	g.compileExpression(is, def)

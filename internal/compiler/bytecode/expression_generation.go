@@ -38,24 +38,8 @@ func (g *Generator) compileExpression(is *InstructionSet, exp ast.Expression) {
 		g.compileFunctionExpression(is, e)
 	case *ast.TableConstructor:
 		g.compileTableConstructor(is, e)
-	case *ast.IndexExpression:
-		if g.chainHasOptional(e) {
-			g.compileOptionalChain(is, e)
-			return
-		}
-		g.compileIndexLoad(is, e)
-	case *ast.CallExpression:
-		if g.chainHasOptional(e) {
-			g.compileOptionalChain(is, e)
-			return
-		}
-		g.compileCall(is, e, 1)
-	case *ast.MethodCallExpression:
-		if g.chainHasOptional(e) {
-			g.compileOptionalChain(is, e)
-			return
-		}
-		g.compileMethodCall(is, e, 1)
+	case *ast.IndexExpression, *ast.CallExpression, *ast.MethodCallExpression:
+		g.compileChain(is, e, 1)
 	case *ast.BinaryExpression:
 		g.compileBinary(is, e)
 	case *ast.UnaryExpression:
@@ -71,22 +55,12 @@ func (g *Generator) compileExpression(is *InstructionSet, exp ast.Expression) {
 	}
 }
 
+// compileExpressionMulti leaves nresults values on the stack, or every value
+// of a call or `...` when nresults is -1.
 func (g *Generator) compileExpressionMulti(is *InstructionSet, exp ast.Expression, nresults int) {
-	if exp == nil {
-		return
-	}
-	if g.chainHasOptional(exp) {
-		g.compileOptionalChain(is, exp)
-		if nresults > 1 {
-			is.define(LoadNil, exp.Line(), nresults-1)
-		}
-		return
-	}
 	switch e := exp.(type) {
-	case *ast.CallExpression:
-		g.compileCall(is, e, nresults)
-	case *ast.MethodCallExpression:
-		g.compileMethodCall(is, e, nresults)
+	case *ast.CallExpression, *ast.MethodCallExpression:
+		g.compileChain(is, e, nresults)
 	case *ast.VarargExpression:
 		is.define(LoadVararg, e.Line(), nresults)
 	default:
@@ -94,6 +68,33 @@ func (g *Generator) compileExpressionMulti(is *InstructionSet, exp ast.Expressio
 		if nresults > 1 {
 			is.define(LoadNil, exp.Line(), nresults-1)
 		}
+	}
+}
+
+// compileChain compiles an index or call. An optional chain gives exactly one
+// value, which is padded or dropped to fit nresults.
+func (g *Generator) compileChain(is *InstructionSet, exp ast.Expression, nresults int) {
+	if g.chainHasOptional(exp) {
+		end := &anchor{}
+		g.compileChainLink(is, exp, end)
+		end.line = is.count
+		if nresults > 1 {
+			is.define(LoadNil, exp.Line(), nresults-1)
+		} else if nresults == 0 {
+			is.define(Pop, exp.Line(), 1)
+		}
+		return
+	}
+	switch e := exp.(type) {
+	case *ast.IndexExpression:
+		g.compileExpression(is, e.Object)
+		g.emitIndex(is, e)
+	case *ast.CallExpression:
+		g.compileExpression(is, e.Func)
+		g.emitCall(is, e.Line(), "", e.Args, nresults)
+	case *ast.MethodCallExpression:
+		g.compileExpression(is, e.Object)
+		g.emitCall(is, e.Line(), e.Method, e.Args, nresults)
 	}
 }
 
@@ -144,55 +145,55 @@ func addUpvalue(ctx *funcCtx, name string, inStack bool, index int) int {
 	return len(ctx.upvals) - 1
 }
 
-func (g *Generator) compileIndexLoad(is *InstructionSet, e *ast.IndexExpression) {
-	g.compileExpression(is, e.Object)
-	if e.IsDot {
-		if s, ok := e.Index.(*ast.StringLiteral); ok {
-			is.define(GetField, e.Line(), s.Value)
-			return
-		}
+// emitIndex indexes the object on top of the stack.
+func (g *Generator) emitIndex(is *InstructionSet, e *ast.IndexExpression) {
+	if name, ok := dotName(e); ok {
+		is.define(GetField, e.Line(), name)
+		return
 	}
 	g.compileExpression(is, e.Index)
 	is.define(GetTable, e.Line())
 }
 
-func (g *Generator) compileCall(is *InstructionSet, e *ast.CallExpression, nresults int) {
-	g.compileExpression(is, e.Func)
-	variadic := len(e.Args) > 0 && isMultiValue(e.Args[len(e.Args)-1])
-	if variadic {
-		is.define(MarkArgs, e.Line())
+// dotName returns the constant field name of `t.name`.
+func dotName(e *ast.IndexExpression) (string, bool) {
+	s, ok := e.Index.(*ast.StringLiteral)
+	if !ok || !e.IsDot {
+		return "", false
 	}
-	g.compileCallArgs(is, e.Args, e.Line())
-	nargs := len(e.Args)
+	return s.Value, true
+}
+
+// emitCall calls the function on top of the stack, or the method of the object
+// there. MarkArgs lets the VM count the values of a multi-value last argument.
+func (g *Generator) emitCall(is *InstructionSet, line int, method string, args []ast.Expression, nresults int) {
+	nargs := len(args)
+	variadic := nargs > 0 && isMultiValue(args[nargs-1])
+	if variadic {
+		is.define(MarkArgs, line)
+	}
+	if method != "" {
+		is.define(Self, line, method)
+		nargs++
+	}
+	g.compileExpressionList(is, args)
 	if variadic {
 		nargs = -1
 	}
-	is.define(Call, e.Line(), nargs, nresults)
+	is.define(Call, line, nargs, nresults)
 }
 
-func (g *Generator) compileMethodCall(is *InstructionSet, e *ast.MethodCallExpression, nresults int) {
-	g.compileExpression(is, e.Object)
-	variadic := len(e.Args) > 0 && isMultiValue(e.Args[len(e.Args)-1])
-	if variadic {
-		is.define(MarkArgs, e.Line())
-	}
-	is.define(Self, e.Line(), e.Method)
-	g.compileCallArgs(is, e.Args, e.Line())
-	if variadic {
-		is.define(Call, e.Line(), -1, nresults)
-		return
-	}
-	is.define(Call, e.Line(), len(e.Args)+1, nresults)
-}
-
-func (g *Generator) compileCallArgs(is *InstructionSet, args []ast.Expression, _ int) {
-	for i, a := range args {
-		if i == len(args)-1 && isMultiValue(a) {
-			g.compileExpressionMulti(is, a, -1)
-			return
+// compileExpressionList compiles each expression to one value, except that a
+// multi-value last one keeps all of its values. It reports whether it did.
+func (g *Generator) compileExpressionList(is *InstructionSet, list []ast.Expression) bool {
+	for i, e := range list {
+		if i == len(list)-1 && isMultiValue(e) {
+			g.compileExpressionMulti(is, e, -1)
+			return true
 		}
-		g.compileExpression(is, a)
+		g.compileExpression(is, e)
 	}
+	return false
 }
 
 func isMultiValue(e ast.Expression) bool {
@@ -208,11 +209,9 @@ func (g *Generator) compileIfExpression(is *InstructionSet, e *ast.IfExpression)
 	for _, c := range e.Clauses {
 		g.compileExpression(is, c.Condition)
 		nextAnchor := &anchor{}
-		jf := is.define(JumpIfFalse, e.Line(), nextAnchor)
-		g.current.recordPending(jf)
+		is.define(JumpIfFalse, e.Line(), nextAnchor)
 		g.compileExpression(is, c.Value)
-		j := is.define(Jump, e.Line(), endAnchor)
-		g.current.recordPending(j)
+		is.define(Jump, e.Line(), endAnchor)
 		nextAnchor.line = is.count
 	}
 	g.compileExpression(is, e.Else)
@@ -227,7 +226,7 @@ func (g *Generator) compileNamedFunction(is *InstructionSet, e *ast.FunctionExpr
 	if name == "" {
 		name = fmt.Sprintf("anon@%d", e.Line())
 	}
-	parent := g.pushFunction(name, e.Params, e.IsVararg, e.Line())
+	parent := g.pushFunction(name, e.Params, e.IsVararg)
 	g.compileParamDefaults(g.current.is, e.Params)
 	if e.Body != nil {
 		g.compileBlock(g.current.is, e.Body)
@@ -246,8 +245,7 @@ func (g *Generator) compileParamDefaults(is *InstructionSet, params []ast.TypedP
 		is.define(LoadNil, line, 1)
 		is.define(Eq, line)
 		skip := &anchor{}
-		jf := is.define(JumpIfFalse, line, skip)
-		g.current.recordPending(jf)
+		is.define(JumpIfFalse, line, skip)
 		g.compileExpression(is, p.Default)
 		is.define(SetLocal, line, slot)
 		skip.line = is.count
@@ -279,45 +277,44 @@ func (g *Generator) compileTableConstructor(is *InstructionSet, t *ast.TableCons
 			continue
 		}
 		is.define(Dup, t.Line())
-		switch {
-		case f.Key == nil:
-			is.define(LoadInt, t.Line(), int64(arrayIdx))
-			arrayIdx++
-			g.compileExpression(is, f.Value)
-			is.define(SetTable, t.Line())
-		case f.IsBracketed:
-			g.compileExpression(is, f.Key)
-			g.compileExpression(is, f.Value)
-			is.define(SetTable, t.Line())
-		default:
-			ident, ok := f.Key.(*ast.Identifier)
-			if !ok {
-				panic("table record key must be *ast.Identifier")
-			}
-			g.compileExpression(is, f.Value)
-			is.define(SetField, t.Line(), ident.Name)
+		if f.Key != nil {
+			g.emitKeyedField(is, t.Line(), f)
+			continue
 		}
+		is.define(LoadInt, t.Line(), int64(arrayIdx))
+		arrayIdx++
+		g.compileExpression(is, f.Value)
+		is.define(SetTable, t.Line())
 	}
+}
+
+// emitKeyedField stores `[key] = value` or `name = value` in the table on top
+// of the stack, consuming it.
+func (g *Generator) emitKeyedField(is *InstructionSet, line int, f ast.TableField) {
+	if f.IsBracketed {
+		g.compileExpression(is, f.Key)
+		g.compileExpression(is, f.Value)
+		is.define(SetTable, line)
+		return
+	}
+	g.compileExpression(is, f.Value)
+	is.define(SetField, line, f.Key.(*ast.Identifier).Name)
 }
 
 func (g *Generator) compileBinary(is *InstructionSet, e *ast.BinaryExpression) {
 	switch e.Op {
 	case "??":
-		g.compileCoalesce(is, e)
+		g.compileExpression(is, e.Left)
+		g.emitNilDefault(is, e.Line(), e.Right)
 		return
-	case "and":
+	case "and", "or":
 		g.compileExpression(is, e.Left)
 		end := &anchor{}
-		ji := is.define(JumpIfFalseKeep, e.Line(), end)
-		g.current.recordPending(ji)
-		g.compileExpression(is, e.Right)
-		end.line = is.count
-		return
-	case "or":
-		g.compileExpression(is, e.Left)
-		end := &anchor{}
-		ji := is.define(JumpIfTrueKeep, e.Line(), end)
-		g.current.recordPending(ji)
+		op := JumpIfFalseKeep
+		if e.Op == "or" {
+			op = JumpIfTrueKeep
+		}
+		is.define(op, e.Line(), end)
 		g.compileExpression(is, e.Right)
 		end.line = is.count
 		return

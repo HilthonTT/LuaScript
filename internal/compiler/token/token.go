@@ -1,7 +1,5 @@
 package token
 
-import "fmt"
-
 type Type string
 
 type Token struct {
@@ -139,81 +137,9 @@ var keywords = map[string]Type{
 	"throw":    Throw,
 }
 
-var operators = map[string]Type{
-	"+":  Plus,
-	"-":  Minus,
-	"*":  Asterisk,
-	"/":  Slash,
-	"%":  Percent,
-	"^":  Caret,
-	"//": FloorDiv,
-	"#":  Hash,
-
-	"&":  Ampersand,
-	"|":  Pipe,
-	"~":  Tilde,
-	"<<": LShift,
-	">>": RShift,
-
-	"==": Eq,
-	"~=": NotEq,
-	"<":  LT,
-	"<=": LTE,
-	">":  GT,
-	">=": GTE,
-
-	"=":   Assign,
-	"+=":  PlusAssign,
-	"-=":  MinusAssign,
-	"*=":  MulAssign,
-	"/=":  DivAssign,
-	"|=":  BorAssign,
-	"&=":  BandAssign,
-	"<<=": LShiftAssign,
-	">>=": RShiftAssign,
-
-	"?":  Question,
-	"?.": QuestionDot,
-	"??": Coalesce,
-	"->": Arrow,
-	"|>": PipeArrow,
-}
-
-var separators = map[string]Type{
-	",":   Comma,
-	";":   Semicolon,
-	":":   Colon,
-	".":   Dot,
-	"..":  Concat,
-	"...": Vararg,
-	"::":  Label,
-	"(":   LParen,
-	")":   RParen,
-	"{":   LBrace,
-	"}":   RBrace,
-	"[":   LBracket,
-	"]":   RBracket,
-}
-
 func LookupIdent(ident string) Type {
 	if t, ok := keywords[ident]; ok {
 		return t
 	}
 	return Ident
-}
-
-func CreateOperator(literal string, line, column int) Token {
-	t, ok := operators[literal]
-	if !ok {
-		panic(fmt.Sprintf("token.CreateOperator: %q is not a registered operator", literal))
-	}
-	return Token{Type: t, Literal: literal, Line: line, Column: column}
-}
-
-func CreateSeparator(literal string, line, column int) Token {
-	t, ok := separators[literal]
-	if !ok {
-		panic(fmt.Sprintf("token.CreateSeparator: %q is not a registered separator", literal))
-	}
-	return Token{Type: t, Literal: literal, Line: line, Column: column}
 }

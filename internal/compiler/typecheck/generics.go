@@ -2,35 +2,37 @@ package typecheck
 
 import "github.com/hilthontt/luascript/v3/internal/compiler/ast"
 
-func (c *checker) pushTypeParams(params []ast.TypeParam) func() {
-	if len(params) == 0 {
-		return func() {}
-	}
-	type prev struct {
-		t   *Type
-		had bool
-	}
-	saved := make(map[string]prev, len(params))
-	for _, tp := range params {
-		t, had := c.env.aliases[tp.Name]
-		saved[tp.Name] = prev{t: t, had: had}
-		c.env.aliases[tp.Name] = &Type{Kind: KindTypeParam, AliasName: tp.Name}
-	}
-	for _, tp := range params {
-		if tp.Constraint == nil {
-			continue
-		}
-		c.env.aliases[tp.Name].Bound = c.resolveAST(tp.Constraint)
+// bindAliases gives each type parameter the type at its index as its meaning,
+// and returns the function that restores what the names meant before.
+func (c *checker) bindAliases(params []ast.TypeParam, types []*Type) (restore func()) {
+	saved := make(map[string]*Type, len(params))
+	for i, tp := range params {
+		saved[tp.Name] = c.env.aliases[tp.Name]
+		c.env.aliases[tp.Name] = types[i]
 	}
 	return func() {
-		for n, p := range saved {
-			if p.had {
-				c.env.aliases[n] = p.t
+		for name, t := range saved {
+			if t != nil {
+				c.env.aliases[name] = t
 			} else {
-				delete(c.env.aliases, n)
+				delete(c.env.aliases, name)
 			}
 		}
 	}
+}
+
+func (c *checker) pushTypeParams(params []ast.TypeParam) func() {
+	types := make([]*Type, len(params))
+	for i, tp := range params {
+		types[i] = &Type{Kind: KindTypeParam, AliasName: tp.Name}
+	}
+	restore := c.bindAliases(params, types)
+	for i, tp := range params {
+		if tp.Constraint != nil {
+			types[i].Bound = c.resolveAST(tp.Constraint)
+		}
+	}
+	return restore
 }
 
 func (c *checker) typeBounds(params []ast.TypeParam) map[string]*Type {
@@ -115,30 +117,15 @@ func (c *checker) resolveTypeApplication(app *ast.TypeApplication) *Type {
 }
 
 func (c *checker) bindParamTypes(params []ast.TypeParam, args []*Type) func() {
-	type prev struct {
-		t   *Type
-		had bool
-	}
-	saved := make(map[string]prev, len(params))
-	for i, tp := range params {
-		n := tp.Name
-		t, had := c.env.aliases[n]
-		saved[n] = prev{t: t, had: had}
+	types := make([]*Type, len(params))
+	for i := range params {
 		bound := *args[i]
 		if bound.AliasName == "" {
 			bound.AliasName = args[i].String()
 		}
-		c.env.aliases[n] = &bound
+		types[i] = &bound
 	}
-	return func() {
-		for n, p := range saved {
-			if p.had {
-				c.env.aliases[n] = p.t
-			} else {
-				delete(c.env.aliases, n)
-			}
-		}
-	}
+	return c.bindAliases(params, types)
 }
 
 func (c *checker) instantiateCall(line int, fn *FunctionShape, args []*Type) []*Type {

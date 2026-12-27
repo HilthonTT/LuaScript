@@ -176,3 +176,9 @@ func isBool(e ast.Expression, want bool) bool {
 	lit, ok := e.(*ast.BooleanLiteral)
 	return ok && lit.Value == want
 }
+
+func TestCoalesceOfNumbersNotFolded(t *testing.T) {
+	if be, ok := parseExpr(t, "0 ?? 1").(*ast.BinaryExpression); !ok || be.Op != "??" {
+		t.Errorf("0 ?? 1 must reach the generator unchanged, got %#v", be)
+	}
+}

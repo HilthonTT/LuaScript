@@ -2,173 +2,38 @@ package optimize
 
 import "github.com/hilthontt/luascript/v3/internal/compiler/ast"
 
+// Fold replaces constant expressions in prog by their values.
 func Fold(prog *ast.Program) {
-	if prog == nil {
-		return
-	}
-	foldBlock(prog.Block)
-}
-
-func foldBlock(b *ast.Block) {
-	if b == nil {
-		return
-	}
-	for _, s := range b.Statements {
-		foldStmt(s)
-	}
-	if b.Return != nil {
-		foldStmt(b.Return)
+	if prog != nil && prog.Block != nil {
+		foldStmt(prog.Block)
 	}
 }
 
-func foldStmt(s ast.Statement) {
-	switch n := s.(type) {
-	case *ast.AssignStatement:
-		foldExprSlice(n.Targets)
-		foldExprSlice(n.Values)
-	case *ast.LocalStatement:
-		foldExprSlice(n.Values)
-	case *ast.LocalDestructureStatement:
-		n.Value = foldExpr(n.Value)
-		for i := range n.Binds {
-			if n.Binds[i].Default != nil {
-				n.Binds[i].Default = foldExpr(n.Binds[i].Default)
-			}
-		}
-	case *ast.ImplStatement:
-		for _, m := range n.Members {
-			foldFunc(m.Func)
-		}
-	case *ast.LocalFunctionStatement:
-		foldFunc(n.Func)
-	case *ast.FunctionDeclaration:
-		foldFunc(n.Func)
-	case *ast.IfStatement:
-		for i := range n.Clauses {
-			n.Clauses[i].Condition = foldExpr(n.Clauses[i].Condition)
-			foldBlock(n.Clauses[i].Body)
-		}
-		foldBlock(n.Else)
-	case *ast.WhileStatement:
-		n.Condition = foldExpr(n.Condition)
-		foldBlock(n.Body)
-	case *ast.RepeatStatement:
-		foldBlock(n.Body)
-		n.Condition = foldExpr(n.Condition)
-	case *ast.NumericForStatement:
-		n.Start = foldExpr(n.Start)
-		n.Limit = foldExpr(n.Limit)
-		if n.Step != nil {
-			n.Step = foldExpr(n.Step)
-		}
-		foldBlock(n.Body)
-	case *ast.GenericForStatement:
-		foldExprSlice(n.Exprs)
-		foldBlock(n.Body)
-	case *ast.DoStatement:
-		foldBlock(n.Body)
-	case *ast.ReturnStatement:
-		foldExprSlice(n.Values)
-	case *ast.ExpressionStatement:
-		if n.Expression != nil {
-			n.Expression = foldExpr(n.Expression)
-		}
-	case *ast.DeferStatement:
-		if n.Call != nil {
-			n.Call = foldExpr(n.Call)
-		}
-	case *ast.MatchStatement:
-		n.Subject = foldExpr(n.Subject)
-		for i := range n.Arms {
-			arm := &n.Arms[i]
-			foldExprSlice(arm.Pattern.Values)
-			if arm.Guard != nil {
-				arm.Guard = foldExpr(arm.Guard)
-			}
-			foldStmt(arm.Body)
-		}
-	case *ast.TryCatchStatement:
-		foldBlock(n.Try)
-		foldBlock(n.Catch)
-	case *ast.ThrowStatement:
-		if n.Value != nil {
-			n.Value = foldExpr(n.Value)
-		}
-	case *ast.Block:
-		foldBlock(n)
-	}
-}
+func foldStmt(s ast.Statement) { ast.Children(s, foldInPlace, foldStmt) }
 
-func foldFunc(fe *ast.FunctionExpression) {
-	if fe == nil {
-		return
-	}
-	for i := range fe.Params {
-		if fe.Params[i].Default != nil {
-			fe.Params[i].Default = foldExpr(fe.Params[i].Default)
-		}
-	}
-	foldBlock(fe.Body)
-}
-
-func foldExprSlice(es []ast.Expression) {
-	for i := range es {
-		es[i] = foldExpr(es[i])
-	}
-}
+func foldInPlace(e *ast.Expression) { *e = foldExpr(*e) }
 
 func foldExpr(e ast.Expression) ast.Expression {
+	if n, ok := e.(*ast.IfExpression); ok {
+		return foldIfExpr(n) // folds only the clauses it keeps
+	}
+	ast.Children(e, foldInPlace, foldStmt)
+
+	var folded ast.Expression
 	switch n := e.(type) {
 	case *ast.BinaryExpression:
-		n.Left = foldExpr(n.Left)
-		n.Right = foldExpr(n.Right)
-		if folded := tryFoldBinary(n); folded != nil {
-			return folded
-		}
-		return n
+		folded = tryFoldBinary(n)
 	case *ast.UnaryExpression:
-		n.Operand = foldExpr(n.Operand)
-		if folded := tryFoldUnary(n); folded != nil {
-			return folded
-		}
-		return n
+		folded = tryFoldUnary(n)
 	case *ast.ParenExpression:
-		n.Inner = foldExpr(n.Inner)
 		if isLiteral(n.Inner) {
-			return n.Inner
+			folded = n.Inner
 		}
-		return n
-	case *ast.CallExpression:
-		n.Func = foldExpr(n.Func)
-		foldExprSlice(n.Args)
-		return n
-	case *ast.MethodCallExpression:
-		n.Object = foldExpr(n.Object)
-		foldExprSlice(n.Args)
-		return n
-	case *ast.IndexExpression:
-		n.Object = foldExpr(n.Object)
-		n.Index = foldExpr(n.Index)
-		return n
-	case *ast.TableConstructor:
-		for i := range n.Fields {
-			if n.Fields[i].Key != nil {
-				n.Fields[i].Key = foldExpr(n.Fields[i].Key)
-			}
-			n.Fields[i].Value = foldExpr(n.Fields[i].Value)
-		}
-		return n
-	case *ast.FunctionExpression:
-		foldFunc(n)
-		return n
-	case *ast.IfExpression:
-		return foldIfExpr(n)
-	case *ast.TypeAssertionExpression:
-		n.Expr = foldExpr(n.Expr)
-		return n
-	default:
-		return e
 	}
+	if folded != nil {
+		return folded
+	}
+	return e
 }
 
 func isLiteral(e ast.Expression) bool {

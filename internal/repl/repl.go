@@ -2,6 +2,7 @@ package repl
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -81,15 +82,6 @@ func (r *REPL) Start() {
 		colorDim, colorReset)
 
 	r.runREPL()
-}
-
-// RunFile runs a script and exits the process with status 1 if it fails to
-// read, compile or run. Use ExecFile to get the error instead.
-func (r *REPL) RunFile(path string) {
-	if err := r.ExecFile(path); err != nil {
-		fmt.Fprintln(os.Stderr, "luascript:", err)
-		os.Exit(1)
-	}
 }
 
 // ExecFile reads, compiles and runs a script in a fresh VM (with the
@@ -244,7 +236,7 @@ func (r *REPL) processInput(input string) {
 
 func (r *REPL) handleIncompleteInput(err error, src *strings.Builder) bool {
 	var perr *parserrors.Error
-	if !asParserErr(err, &perr) || !perr.IsEOF() {
+	if !errors.As(err, &perr) || !perr.IsEOF() {
 		return false
 	}
 
@@ -277,7 +269,7 @@ func (r *REPL) handleIncompleteInput(err error, src *strings.Builder) bool {
 
 func isIncompleteError(err error) bool {
 	var perr *parserrors.Error
-	return asParserErr(err, &perr) && perr.IsEOF()
+	return errors.As(err, &perr) && perr.IsEOF()
 }
 
 func looksLikeStatement(line string) bool {
@@ -399,20 +391,4 @@ func newCompleter() *readline.PrefixCompleter {
 		items = append(items, readline.PcItem(k))
 	}
 	return readline.NewPrefixCompleter(items...)
-}
-
-func asParserErr(err error, target **parserrors.Error) bool {
-	for err != nil {
-		if e, ok := err.(*parserrors.Error); ok {
-			*target = e
-			return true
-		}
-		type unwrapper interface{ Unwrap() error }
-		u, ok := err.(unwrapper)
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
-	}
-	return false
 }

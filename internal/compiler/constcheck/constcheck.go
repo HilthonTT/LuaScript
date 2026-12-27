@@ -12,9 +12,7 @@ func Check(prog *ast.Program) error {
 		return nil
 	}
 	c := &checker{}
-	c.pushScope()
-	c.block(prog.Block)
-	c.popScope()
+	c.stmt(prog.Block)
 	if len(c.errors) == 0 {
 		return nil
 	}
@@ -62,126 +60,83 @@ func (c *checker) checkTarget(name string, line int) {
 	}
 }
 
-func (c *checker) block(b *ast.Block) {
-	if b == nil {
-		return
-	}
+// scoped checks body in a new scope that declares names.
+func (c *checker) scoped(body ast.Statement, names ...string) {
 	c.pushScope()
-	for _, s := range b.Statements {
-		c.stmt(s)
+	for _, name := range names {
+		c.define(name, "")
 	}
-	if b.Return != nil {
-		c.stmt(b.Return)
-	}
+	c.stmt(body)
 	c.popScope()
 }
 
 func (c *checker) stmt(s ast.Statement) {
+	body := c.stmt // how to check the blocks inside s
 	switch n := s.(type) {
+	case *ast.Block:
+		c.pushScope()
+		defer c.popScope()
 	case *ast.LocalStatement:
-		c.exprs(n.Values)
-		for _, ln := range n.Names {
-			c.define(ln.Name, ln.Attrib)
-		}
-	case *ast.LocalDestructureStatement:
-		c.expr(n.Value)
-		for _, b := range n.Binds {
-			if b.Default != nil {
-				c.expr(b.Default)
+		defer func() {
+			for _, ln := range n.Names {
+				c.define(ln.Name, ln.Attrib)
 			}
-			c.define(b.Bind, "")
+		}()
+	case *ast.LocalDestructureStatement:
+		c.expr(&n.Value)
+		for i := range n.Binds {
+			if b := &n.Binds[i]; b.Default != nil {
+				c.expr(&b.Default)
+			}
+			c.define(n.Binds[i].Bind, "")
 		}
-	case *ast.ImplStatement:
-		for _, m := range n.Members {
-			c.function(m.Func)
-		}
+		return
 	case *ast.LocalFunctionStatement:
 		c.define(n.Name, "")
-		c.function(n.Func)
 	case *ast.FunctionDeclaration:
 		if len(n.DottedFields) == 0 && n.MethodName == "" {
 			c.checkTarget(n.Name.Name, n.Line())
 		}
-		c.function(n.Func)
 	case *ast.AssignStatement:
-		c.exprs(n.Values)
 		for _, t := range n.Targets {
-			switch tgt := t.(type) {
-			case *ast.Identifier:
-				c.checkTarget(tgt.Name, n.Line())
-			case *ast.IndexExpression:
-				c.expr(tgt.Object)
-				c.expr(tgt.Index)
+			if id, ok := t.(*ast.Identifier); ok {
+				c.checkTarget(id.Name, n.Line())
 			}
 		}
-	case *ast.IfStatement:
-		for _, cl := range n.Clauses {
-			c.expr(cl.Condition)
-			c.block(cl.Body)
-		}
-		c.block(n.Else)
-	case *ast.WhileStatement:
-		c.expr(n.Condition)
-		c.block(n.Body)
-	case *ast.RepeatStatement:
+	case *ast.RepeatStatement: // the condition sees the locals of the body
 		c.pushScope()
-		if n.Body != nil {
-			for _, st := range n.Body.Statements {
-				c.stmt(st)
-			}
-			if n.Body.Return != nil {
-				c.stmt(n.Body.Return)
-			}
-		}
-		c.expr(n.Condition)
-		c.popScope()
+		defer c.popScope()
+		body = func(b ast.Statement) { ast.Children(b, c.expr, c.stmt) }
 	case *ast.NumericForStatement:
-		c.expr(n.Start)
-		c.expr(n.Limit)
-		c.expr(n.Step)
-		c.pushScope()
-		c.define(n.Name, "")
-		c.block(n.Body)
-		c.popScope()
+		body = func(b ast.Statement) { c.scoped(b, n.Name) }
 	case *ast.GenericForStatement:
-		c.exprs(n.Exprs)
-		c.pushScope()
-		for _, name := range n.Names {
-			c.define(name, "")
-		}
-		c.block(n.Body)
-		c.popScope()
-	case *ast.DoStatement:
-		c.block(n.Body)
-	case *ast.ReturnStatement:
-		c.exprs(n.Values)
-	case *ast.ExpressionStatement:
-		c.expr(n.Expression)
-	case *ast.DeferStatement:
-		c.expr(n.Call)
+		body = func(b ast.Statement) { c.scoped(b, n.Names...) }
 	case *ast.MatchStatement:
-		c.expr(n.Subject)
+		c.expr(&n.Subject)
 		for i := range n.Arms {
 			arm := &n.Arms[i]
-			c.exprs(arm.Pattern.Values)
+			for j := range arm.Pattern.Values {
+				c.expr(&arm.Pattern.Values[j])
+			}
 			c.pushScope()
 			for _, name := range arm.Pattern.Binders() {
 				c.define(name, "")
 			}
-			c.expr(arm.Guard)
+			if arm.Guard != nil {
+				c.expr(&arm.Guard)
+			}
 			c.stmt(arm.Body)
 			c.popScope()
 		}
+		return
 	case *ast.TryCatchStatement:
-		c.block(n.Try)
-		c.pushScope()
+		c.stmt(n.Try)
 		if n.CatchVar != nil {
-			c.define(n.CatchVar.Name, "")
+			c.scoped(n.Catch, n.CatchVar.Name)
+		} else {
+			c.stmt(n.Catch)
 		}
-		c.block(n.Catch)
-		c.popScope()
-	case *ast.ThrowStatement:
-		c.expr(n.Value)
+		return
 	case *ast.EnumStatement:
 		if n.Name != nil {
 			c.define(n.Name.Name, "")
@@ -191,59 +146,16 @@ func (c *checker) stmt(s ast.Statement) {
 			c.define(n.Name.Name, "")
 		}
 	}
+	ast.Children(s, c.expr, body)
 }
 
-func (c *checker) function(fe *ast.FunctionExpression) {
-	if fe == nil {
-		return
-	}
-	c.pushScope()
-	for _, p := range fe.Params {
-		c.define(p.Name.Name, "")
-		c.expr(p.Default)
-	}
-	c.block(fe.Body)
-	c.popScope()
-}
-
-func (c *checker) exprs(es []ast.Expression) {
-	for _, e := range es {
-		c.expr(e)
-	}
-}
-
-func (c *checker) expr(e ast.Expression) {
-	switch n := e.(type) {
-	case *ast.BinaryExpression:
-		c.expr(n.Left)
-		c.expr(n.Right)
-	case *ast.UnaryExpression:
-		c.expr(n.Operand)
-	case *ast.ParenExpression:
-		c.expr(n.Inner)
-	case *ast.CallExpression:
-		c.expr(n.Func)
-		c.exprs(n.Args)
-	case *ast.MethodCallExpression:
-		c.expr(n.Object)
-		c.exprs(n.Args)
-	case *ast.IndexExpression:
-		c.expr(n.Object)
-		c.expr(n.Index)
-	case *ast.TableConstructor:
-		for _, f := range n.Fields {
-			c.expr(f.Key)
-			c.expr(f.Value)
+func (c *checker) expr(e *ast.Expression) {
+	if fe, ok := (*e).(*ast.FunctionExpression); ok {
+		c.pushScope()
+		defer c.popScope()
+		for _, p := range fe.Params {
+			c.define(p.Name.Name, "")
 		}
-	case *ast.TypeAssertionExpression:
-		c.expr(n.Expr)
-	case *ast.IfExpression:
-		for _, cl := range n.Clauses {
-			c.expr(cl.Condition)
-			c.expr(cl.Value)
-		}
-		c.expr(n.Else)
-	case *ast.FunctionExpression:
-		c.function(n)
 	}
+	ast.Children(*e, c.expr, c.stmt)
 }

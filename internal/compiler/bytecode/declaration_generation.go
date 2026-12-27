@@ -13,52 +13,30 @@ func (g *Generator) compileEnumStatement(is *InstructionSet, s *ast.EnumStatemen
 	}
 
 	line := s.Line()
-
 	is.define(GetGlobal, line, "__enum_freeze")
-
 	is.define(NewTable, line, 0, len(s.Variants))
-
 	for i, v := range s.Variants {
 		is.define(Dup, line)
 		is.define(LoadInt, line, int64(i+1))
 		is.define(SetField, line, v.Name)
 	}
-
 	is.define(LoadString, line, s.Name.Name)
-
 	is.define(Call, line, 2, 1)
-
-	if g.isReplTopLevel() {
-		is.define(SetGlobal, line, s.Name.Name)
-		return
-	}
-
-	slot := g.current.locals.define(s.Name.Name)
-	is.define(SetLocal, line, slot)
+	g.bindName(is, line, s.Name.Name)
 }
 
 func (g *Generator) compileTaggedEnumStatement(is *InstructionSet, s *ast.EnumStatement) {
 	line := s.Line()
-
 	is.define(GetGlobal, line, "__enum_adt")
 	is.define(LoadString, line, s.Name.Name)
 	is.define(NewTable, line, 0, len(s.Variants))
-
 	for _, v := range s.Variants {
 		is.define(Dup, line)
 		is.define(LoadInt, line, int64(len(v.Payload)))
 		is.define(SetField, line, v.Name)
 	}
-
 	is.define(Call, line, 2, 1)
-
-	if g.isReplTopLevel() {
-		is.define(SetGlobal, line, s.Name.Name)
-		return
-	}
-
-	slot := g.current.locals.define(s.Name.Name)
-	is.define(SetLocal, line, slot)
+	g.bindName(is, line, s.Name.Name)
 }
 
 func (g *Generator) compileStructStatement(is *InstructionSet, s *ast.StructStatement) {
@@ -67,25 +45,25 @@ func (g *Generator) compileStructStatement(is *InstructionSet, s *ast.StructStat
 	}
 
 	line := s.Line()
-
 	is.define(GetGlobal, line, "__struct_define")
 	is.define(LoadString, line, s.Name.Name)
 	is.define(NewTable, line, len(s.Fields), 0)
-
 	for i, f := range s.Fields {
 		is.define(Dup, line)
 		is.define(LoadInt, line, int64(i+1))
 		is.define(LoadString, line, f.Name)
 		is.define(SetTable, line)
 	}
-
 	is.define(Call, line, 2, 1)
+	g.bindName(is, line, s.Name.Name)
+}
 
+// bindName stores the value on top of the stack in a new local. At the top
+// level of the REPL that is a global, so that later chunks see it.
+func (g *Generator) bindName(is *InstructionSet, line int, name string) {
 	if g.isReplTopLevel() {
-		is.define(SetGlobal, line, s.Name.Name)
+		is.define(SetGlobal, line, name)
 		return
 	}
-
-	slot := g.current.locals.define(s.Name.Name)
-	is.define(SetLocal, line, slot)
+	is.define(SetLocal, line, g.current.locals.define(name))
 }

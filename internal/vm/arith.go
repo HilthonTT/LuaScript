@@ -1,8 +1,10 @@
 package vm
 
 import (
+	"cmp"
 	"fmt"
-	"math"
+
+	"github.com/hilthontt/luascript/v3/internal/compiler/numeric"
 )
 
 type LuaError string
@@ -15,224 +17,81 @@ func Errorf(format string, args ...any) LuaError {
 	return LuaError(fmt.Sprintf(format, args...))
 }
 
-func arith(a, b Value, op string) Value {
+// arith evaluates an arithmetic operator on numbers and numeric strings; ok is
+// false for other operands.
+func arith(a, b Value, op string) (r Value, ok bool) {
 	ai, af, aIsInt, aOk := ToNumber(a)
 	bi, bf, bIsInt, bOk := ToNumber(b)
 	if !aOk || !bOk {
-		panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(firstNonNumber(a, b))))
+		return nil, false
 	}
-	if aIsInt && bIsInt {
-		return intArith(ai, bi, op)
+	if aIsInt && bIsInt && op != "/" && op != "^" {
+		return intArith(ai, bi, op), true
 	}
-	x := af
 	if aIsInt {
-		x = float64(ai)
+		af = float64(ai)
 	}
-	y := bf
 	if bIsInt {
-		y = float64(bi)
+		bf = float64(bi)
 	}
-	return floatArith(x, y, op)
+	return numeric.Float(af, bf, op), true
 }
 
-func arithDiv(a, b Value) Value {
-	x, ok := ToFloat(a)
-	if !ok {
-		panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(a)))
+func intArith(a, b int64, op string) Value {
+	if b == 0 && (op == "//" || op == "%") {
+		panic(LuaError("attempt to perform 'n" + op + "0'"))
 	}
-	y, ok := ToFloat(b)
-	if !ok {
-		panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(b)))
-	}
-	return x / y
+	return internInt(numeric.Int(a, b, op))
 }
 
-func arithFloorDiv(a, b Value) Value {
-	ai, af, aIsInt, aOk := ToNumber(a)
-	bi, bf, bIsInt, bOk := ToNumber(b)
+// bitwise is arith for the bitwise operators, which want integral operands.
+func bitwise(a, b Value, op string) (r Value, ok bool) {
+	x, aOk := ToInteger(a)
+	y, bOk := ToInteger(b)
 	if !aOk || !bOk {
-		panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(firstNonNumber(a, b))))
+		return nil, false
 	}
-	if aIsInt && bIsInt {
-		if bi == 0 {
-			panic(LuaError("attempt to perform 'n//0'"))
+	return internInt(numeric.Int(x, y, op)), true
+}
+
+// compare orders two numbers or two strings. ok is false for other operands;
+// ordered is false when one of the numbers is NaN.
+func compare(a, b Value) (c int, ordered, ok bool) {
+	switch x := a.(type) {
+	case int64:
+		switch y := b.(type) {
+		case int64:
+			return cmp.Compare(x, y), true, true
+		case float64:
+			c, ordered = numeric.CompareIntFloat(x, y)
+			return c, ordered, true
 		}
-		q := ai / bi
-		if (ai%bi != 0) && ((ai < 0) != (bi < 0)) {
-			q--
+	case float64:
+		switch y := b.(type) {
+		case int64:
+			c, ordered = numeric.CompareIntFloat(y, x)
+			return -c, ordered, true
+		case float64:
+			return cmp.Compare(x, y), x == x && y == y, true
 		}
-		return q
+	case string:
+		if y, isString := b.(string); isString {
+			return cmp.Compare(x, y), true, true
+		}
 	}
-	x := af
-	if aIsInt {
-		x = float64(ai)
-	}
-	y := bf
-	if bIsInt {
-		y = float64(bi)
-	}
-	return math.Floor(x / y)
-}
-
-func arithPow(a, b Value) Value {
-	x, ok := ToFloat(a)
-	if !ok {
-		panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(a)))
-	}
-	y, ok := ToFloat(b)
-	if !ok {
-		panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(b)))
-	}
-	return math.Pow(x, y)
-}
-
-func arithNeg(v Value) Value {
-	i, f, isInt, ok := ToNumber(v)
-	if !ok {
-		panic(Errorf("attempt to perform arithmetic on a %s value", TypeName(v)))
-	}
-	if isInt {
-		return -i
-	}
-	return -f
-}
-
-func toBitInt(v Value) int64 {
-	i, ok := ToInteger(v)
-	if !ok {
-		panic(Errorf("bitwise operand has no integer representation (%s)", TypeName(v)))
-	}
-	return i
-}
-
-func bitAnd(a, b Value) Value { return toBitInt(a) & toBitInt(b) }
-func bitOr(a, b Value) Value  { return toBitInt(a) | toBitInt(b) }
-func bitXor(a, b Value) Value { return toBitInt(a) ^ toBitInt(b) }
-func bitNot(a Value) Value    { return ^toBitInt(a) }
-
-func shl(a, b Value) Value {
-	x := toBitInt(a)
-	n := toBitInt(b)
-	return shiftLeft(x, n)
-}
-
-func shr(a, b Value) Value {
-	x := toBitInt(a)
-	n := toBitInt(b)
-	return shiftLeft(x, -n)
-}
-
-func shiftLeft(x, n int64) int64 {
-	if n >= 64 || n <= -64 {
-		return 0
-	}
-	if n >= 0 {
-		return int64(uint64(x) << uint64(n))
-	}
-	return int64(uint64(x) >> uint64(-n))
+	return 0, false, false
 }
 
 func less(a, b Value) bool {
-	switch x := a.(type) {
-	case int64:
-		switch y := b.(type) {
-		case int64:
-			return x < y
-		case float64:
-			return ltIntFloat(x, y)
-		}
-	case float64:
-		switch y := b.(type) {
-		case int64:
-			return ltFloatInt(x, y)
-		case float64:
-			return x < y
-		}
-	case string:
-		if y, ok := b.(string); ok {
-			return x < y
-		}
+	c, ordered, ok := compare(a, b)
+	if !ok {
+		panic(compareError(a, b))
 	}
-	panic(Errorf("attempt to compare %s with %s", TypeName(a), TypeName(b)))
+	return ordered && c < 0
 }
 
-func lessOrEqual(a, b Value) bool {
-	switch x := a.(type) {
-	case int64:
-		switch y := b.(type) {
-		case int64:
-			return x <= y
-		case float64:
-			return leIntFloat(x, y)
-		}
-	case float64:
-		switch y := b.(type) {
-		case int64:
-			return leFloatInt(x, y)
-		case float64:
-			return x <= y
-		}
-	case string:
-		if y, ok := b.(string); ok {
-			return x <= y
-		}
-	}
-	panic(Errorf("attempt to compare %s with %s", TypeName(a), TypeName(b)))
-}
-
-func intFitsFloat(i int64) bool {
-	const lim = int64(1) << 53
-	return i >= -lim && i <= lim
-}
-
-func floatFloorToInt(f float64) (int64, bool) { return floatToIntBound(math.Floor(f)) }
-func floatCeilToInt(f float64) (int64, bool)  { return floatToIntBound(math.Ceil(f)) }
-
-func floatToIntBound(f float64) (int64, bool) {
-	if math.IsNaN(f) || f < -9.2233720368547758e+18 || f >= 9.2233720368547758e+18 {
-		return 0, false
-	}
-	return int64(f), true
-}
-
-func ltIntFloat(i int64, f float64) bool {
-	if intFitsFloat(i) {
-		return float64(i) < f
-	}
-	if fi, ok := floatCeilToInt(f); ok {
-		return i < fi
-	}
-	return f > 0
-}
-
-func leIntFloat(i int64, f float64) bool {
-	if intFitsFloat(i) {
-		return float64(i) <= f
-	}
-	if fi, ok := floatFloorToInt(f); ok {
-		return i <= fi
-	}
-	return f > 0
-}
-
-func ltFloatInt(f float64, i int64) bool {
-	if intFitsFloat(i) {
-		return f < float64(i)
-	}
-	if fi, ok := floatFloorToInt(f); ok {
-		return fi < i
-	}
-	return f < 0
-}
-
-func leFloatInt(f float64, i int64) bool {
-	if intFitsFloat(i) {
-		return f <= float64(i)
-	}
-	if fi, ok := floatCeilToInt(f); ok {
-		return fi <= i
-	}
-	return f < 0
+func compareError(a, b Value) LuaError {
+	return Errorf("attempt to compare %s with %s", TypeName(a), TypeName(b))
 }
 
 func firstNonNumber(a, b Value) Value {

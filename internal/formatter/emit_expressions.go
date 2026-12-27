@@ -2,23 +2,15 @@ package formatter
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser/precedence"
 	"github.com/hilthontt/luascript/v3/internal/compiler/token"
 )
 
-var binaryOpTokens = map[string]token.Type{
-	"+": token.Plus, "-": token.Minus, "*": token.Asterisk, "/": token.Slash,
-	"//": token.FloorDiv, "%": token.Percent, "^": token.Caret, "..": token.Concat,
-	"==": token.Eq, "~=": token.NotEq, "<": token.LT, "<=": token.LTE,
-	">": token.GT, ">=": token.GTE, "&": token.Ampersand, "|": token.Pipe,
-	"~": token.Tilde, "<<": token.LShift, ">>": token.RShift,
-	"and": token.And, "or": token.Or, "??": token.Coalesce,
-}
-
 func binaryPrec(op string) (prec int, rightAssoc bool) {
-	t := binaryOpTokens[op]
+	t := token.Type(strings.ToUpper(op))
 	return precedence.LookupTable[t], precedence.IsRightAssoc(t)
 }
 
