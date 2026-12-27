@@ -6,6 +6,13 @@ All notable changes to LuaScript are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-27
+
+A correctness and security release. The VM, compiler and formatter follow Lua 5.4
+in many more edge cases, the native modules stop leaking credentials and crashing
+on hostile input, and the implementation is about 14,000 lines smaller. The
+bytecode format is unchanged (`SerialVersion` 3).
+
 ### Behavior changes
 
 - `require("math")`'s `max`, `min`, `floor` and `ceil` keep integers, so
@@ -50,6 +57,10 @@ All notable changes to LuaScript are documented here. The format follows
 
 ### Security
 
+- `http` sent `Authorization` and `Cookie` headers on to other hosts when a
+  request was redirected.
+- Binaries are built with Go 1.27.5, which fixes 15 standard library
+  vulnerabilities reported by `govulncheck` on 1.27.0.
 - A series color passed to `plot` could inject markup into the SVG.
 - `plugin` no longer falls back to a shared temporary directory.
 
@@ -349,6 +360,7 @@ Lua 5.4 conformance and standard-library work.
 
 Initial release.
 
+[3.2.0]: https://github.com/HilthonTT/LuaScript/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/HilthonTT/LuaScript/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/HilthonTT/LuaScript/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/HilthonTT/LuaScript/compare/v1.0.0...v2.0.0
