@@ -22,10 +22,9 @@ var primitives = map[string]bool{
 	"unknown": true, "thread": true,
 }
 
-var builtins = map[string]bool{
-	"print": true, "require": true, "pairs": true, "ipairs": true, "tostring": true,
-	"tonumber": true, "pcall": true, "error": true, "assert": true, "typeof": true,
-	"setmetatable": true, "math": true, "string": true, "table": true, "os": true,
+var libraries = map[string]bool{
+	"math": true, "string": true, "table": true, "coroutine": true, "os": true,
+	"io": true, "utf8": true,
 }
 
 // highlight colors one line of LuaScript. It is a line-local lexer, which is
@@ -80,7 +79,7 @@ func highlight(src string) []Span {
 			for j < len(rs) && (unicode.IsDigit(rs[j]) || rs[j] == '.' || rs[j] == 'x' || unicode.Is(unicode.ASCII_Hex_Digit, rs[j])) {
 				j++
 			}
-			emit(string(rs[i:j]), cOrange)
+			emit(string(rs[i:j]), cCyan)
 			i, prevSig = j, "num"
 		case unicode.IsLetter(r) || r == '_':
 			j := i
@@ -94,17 +93,14 @@ func highlight(src string) []Span {
 			case keywords[word]:
 				c = cKeyword
 			case constants[word]:
-				c = cOrange
+				c = cCyan
 			case primitives[word] && (prevSig == ":" || prevSig == "|" || prevSig == "{" || prevSig == "(" || prevSig == ","):
-				c = cType
-			case unicode.IsUpper(rs[i]):
-				c = cType
-			case prevSig == "function" || strings.HasPrefix(rest, "(") && !keywords[word]:
+				c = cCyan
+			case prevSig == "function" || strings.HasPrefix(rest, "("):
 				c = cBlue
-				if builtins[word] {
-					c = cCyan
-				}
-			case builtins[word]:
+			case unicode.IsUpper(rs[i]) && prevSig != "" && prevSig != "." && !strings.HasPrefix(rest, "."):
+				c = cType
+			case libraries[word] && strings.HasPrefix(rest, "."):
 				c = cCyan
 			}
 			emit(word, c)
@@ -117,12 +113,9 @@ func highlight(src string) []Span {
 			emit(string(rs[i:j]), cText)
 			i = j
 		default:
-			c := cDim
-			if strings.ContainsRune("+-*/%^#=<>~|&?.", r) {
+			c := cText
+			if strings.ContainsRune("+-*/%^#=<>~|&?", r) || r == '.' && (prevSig == "?" || prevSig == "." || i+1 < len(rs) && rs[i+1] == '.') {
 				c = cKeyword
-			}
-			if r == ':' || r == ',' || r == '.' {
-				c = cDim
 			}
 			emit(string(r), c)
 			i, prevSig = i+1, string(r)

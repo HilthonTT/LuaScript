@@ -127,7 +127,7 @@ const included = [
   ["Data science", "Arrays, dataframes, statistics, models and SVG plots.", "/docs/data-science/"],
   ["Jobs and channels", "Priority queues with retries, and Go-backed channels.", "/docs/concurrency/"],
   ["Test runner", "describe, it, hooks and assertions, one VM per file.", "/docs/testing/"],
-  ["Command line", "Formatter, analyzer, profiler, bundler and language server.", "/docs/cli/"],
+  ["Command line", "Formatter, analyzer, profiler, bundler and LSP.", "/docs/cli/"],
 ];
 
 const heading = "text-2xl font-semibold tracking-tight text-ink sm:text-3xl";
@@ -173,20 +173,28 @@ export default function Home() {
           <CodeExample {...examples.hero} />
         </section>
 
-        <section className="grid gap-x-12 gap-y-14 border-t border-line py-14 lg:grid-cols-2">
+        {/* Each feature spans six shared rows, so headings, links, code and output
+            line up between the two columns. */}
+        <section className="grid gap-x-12 border-t border-line py-7 lg:grid-cols-2">
           {features.map(({ title, text, link, example }) => (
-            <div key={title} className="flex min-w-0 flex-col">
+            <div
+              key={title}
+              className="row-span-6 grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-subgrid py-7"
+            >
               <h2 className="text-xl font-semibold tracking-tight text-ink">
                 {title}
               </h2>
               <p className="mt-2 leading-relaxed">{text}</p>
               <Link
                 href={link.href}
-                className="mt-3 mb-6 inline-flex items-center gap-1.5 self-start text-sm font-medium text-accent hover:underline"
+                className="mt-3 mb-6 inline-flex items-center gap-1.5 justify-self-start text-sm font-medium text-accent hover:underline"
               >
                 {link.label} <ArrowRight className="size-3.5" />
               </Link>
-              <CodeExample {...example} />
+              <CodeExample
+                {...example}
+                className="row-span-3 grid-rows-subgrid"
+              />
             </div>
           ))}
         </section>

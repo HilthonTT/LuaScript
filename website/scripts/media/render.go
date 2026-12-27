@@ -16,7 +16,7 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// Theme colors: the dark tokens in app/globals.css, with syntax colors close to
+// Theme colors: the dark tokens in app/globals.css, with syntax colors from
 // the github-dark-default theme the code blocks use.
 var (
 	cBg       = rgb(0x161a22)
@@ -26,7 +26,7 @@ var (
 	cDim      = rgb(0x94a0b2)
 	cGutter   = rgb(0x566073)
 	cAccent   = rgb(0x8ba6ff)
-	cKeyword  = rgb(0xff9492)
+	cKeyword  = rgb(0xff7b72)
 	cCyan     = rgb(0x79c0ff)
 	cGreen    = rgb(0xa5d6ff)
 	cOK       = rgb(0x4cc38a)
@@ -34,7 +34,7 @@ var (
 	cYellow   = rgb(0xe2a336)
 	cOrange   = rgb(0xffb77c)
 	cBlue     = rgb(0xd2a8ff)
-	cType     = rgb(0xffb77c)
+	cType     = rgb(0xffa657)
 	cActive   = rgb(0x1f2530)
 	cCursor   = rgb(0xb9c8ff)
 	cDotRed   = rgb(0xff5f57)

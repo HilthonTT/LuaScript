@@ -34,6 +34,15 @@ export function Kbd({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A table that scrolls on its own when it is wider than the column. */
+export function Table(props: React.ComponentProps<"table">) {
+  return (
+    <div className="table-scroll overflow-x-auto">
+      <table {...props} />
+    </div>
+  );
+}
+
 /** A code block with a copy button. */
 export function Pre({ className = "", ...props }: React.ComponentProps<"pre">) {
   return (

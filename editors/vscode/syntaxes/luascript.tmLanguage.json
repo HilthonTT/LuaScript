@@ -125,7 +125,7 @@
     "constants": {
       "patterns": [
         { "match": "\\b(nil|true|false)\\b", "name": "constant.language.luascript" },
-        { "match": "\\.\\.\\.", "name": "constant.language.vararg.luascript" },
+        { "match": "\\.\\.\\.", "name": "keyword.operator.vararg.luascript" },
         { "match": "\\bself\\b", "name": "variable.language.self.luascript" }
       ]
     },
@@ -157,11 +157,34 @@
     },
 
     "enum-declaration": {
-      "match": "^\\s*(enum)\\s+([A-Za-z_]\\w*)",
-      "captures": {
+      "begin": "^\\s*(enum)\\s+([A-Za-z_]\\w*)",
+      "beginCaptures": {
         "1": { "name": "storage.type.luascript" },
         "2": { "name": "entity.name.type.luascript" }
-      }
+      },
+      "end": "\\bend\\b",
+      "endCaptures": { "0": { "name": "keyword.control.luascript" } },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "begin": "<",
+          "end": ">",
+          "patterns": [{ "include": "#type-body" }]
+        },
+        {
+          "begin": "\\b([A-Za-z_]\\w*)\\s*(?=\\()",
+          "beginCaptures": { "1": { "name": "entity.name.function.luascript" } },
+          "end": "(?<=\\))",
+          "patterns": [{ "include": "#enum-payload" }]
+        },
+        { "match": ",", "name": "punctuation.luascript" }
+      ]
+    },
+
+    "enum-payload": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [{ "include": "#enum-payload" }, { "include": "#type-body" }]
     },
 
     "type-body": {

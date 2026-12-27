@@ -6,16 +6,20 @@ export async function CodeExample({
   code,
   output,
   error,
+  className = "",
 }: {
   file: string;
   code: string;
   output: string;
   /** The output is a compile error. */
   error?: boolean;
+  className?: string;
 }) {
   const html = await highlightLuaScript(code);
   return (
-    <figure className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface font-mono text-[0.8125rem] leading-[1.65]">
+    <figure
+      className={`grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden rounded-lg border border-line bg-surface font-mono text-[0.8125rem] leading-[1.65] ${className}`}
+    >
       <figcaption className="border-b border-line px-4 py-2 text-xs text-muted">
         {file}
       </figcaption>

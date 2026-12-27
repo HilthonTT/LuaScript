@@ -7,11 +7,16 @@ import { bundledLanguages, createHighlighter } from "shiki";
 import codeThemes from "./code-themes.json" with { type: "json" };
 import { luascriptGrammar } from "./grammar.mjs";
 
+const text = (node) => node.value ?? (node.children ?? []).map(text).join("");
+
 export default function rehypeCode() {
   return rehypePrettyCode({
     theme: codeThemes,
     defaultColor: false,
     keepBackground: false,
+    onVisitLine(line) {
+      if (text(line).startsWith("luascript: ")) line.properties["data-error"] = "";
+    },
     getHighlighter: (options) =>
       createHighlighter({
         ...options,

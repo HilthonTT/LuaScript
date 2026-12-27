@@ -2,7 +2,7 @@ import type { MDXComponents } from "mdx/types";
 import Link from "next/link";
 
 import { Media } from "@/components/media";
-import { Callout, Kbd, Pre } from "@/components/mdx-parts";
+import { Callout, Kbd, Pre, Table } from "@/components/mdx-parts";
 import { Pipeline } from "@/components/pipeline";
 
 /**
@@ -15,5 +15,5 @@ function A({ href = "", ...props }: React.ComponentProps<"a">) {
 }
 
 export function useMDXComponents(components: MDXComponents): MDXComponents {
-  return { ...components, a: A, pre: Pre, Callout, Kbd, Media, Pipeline };
+  return { ...components, a: A, pre: Pre, table: Table, Callout, Kbd, Media, Pipeline };
 }
