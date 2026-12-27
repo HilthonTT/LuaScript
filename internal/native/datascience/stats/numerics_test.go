@@ -3,6 +3,8 @@ package stats
 import (
 	"math"
 	"testing"
+
+	"github.com/hilthontt/luascript/v3/internal/native"
 )
 
 func TestTwoTailedPAgainstReference(t *testing.T) {
@@ -49,7 +51,7 @@ func TestSumIsCompensated(t *testing.T) {
 	for range 10 {
 		xs = append(xs, 1.0)
 	}
-	if got, want := sum(xs), 1e16+10; got != want {
+	if got, want := native.Sumf(xs), 1e16+10; got != want {
 		t.Errorf("sum = %.1f, want %.1f (naive addition loses the ones entirely)", got, want)
 	}
 
@@ -58,15 +60,25 @@ func TestSumIsCompensated(t *testing.T) {
 		rev = append(rev, 1.0)
 	}
 	rev = append(rev, 1e16)
-	if got, want := sum(rev), 1e16+10; got != want {
+	if got, want := native.Sumf(rev), 1e16+10; got != want {
 		t.Errorf("sum (big value last) = %.1f, want %.1f", got, want)
 	}
 }
 
 func TestSumMatchesNaiveOnEasyInput(t *testing.T) {
 	xs := []float64{1, 2, 3, 4, 5.5}
-	if got, want := sum(xs), 15.5; got != want {
+	if got, want := native.Sumf(xs), 15.5; got != want {
 		t.Errorf("sum = %g, want %g", got, want)
+	}
+}
+
+func TestSumOfInfinities(t *testing.T) {
+	inf := math.Inf(1)
+	if got := native.Sumf([]float64{1, inf, 2}); got != inf {
+		t.Errorf("sum with an infinity = %v, want inf", got)
+	}
+	if got := native.Sumf([]float64{inf, -inf}); !math.IsNaN(got) {
+		t.Errorf("inf - inf = %v, want nan", got)
 	}
 }
 

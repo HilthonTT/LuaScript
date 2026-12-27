@@ -2,64 +2,52 @@ package compression
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterCompressionPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "compression", compressionLoader)
-}
-
-func compressionLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := newCompression()
-	mod.Set("VERSION", "0.1.0")
-	return []vm.Value{mod}
+	native.Preload(v, "compression", newCompression)
 }
 
 func newCompression() *vm.Table {
-	m := vm.NewTable(0, 2)
-	methods := vm.NewTable(0, 4)
+	methods := native.NewMethods("compression:")
 
-	methods.Set("symbol_count", &vm.GoFunc{Name: "compression:symbol_count", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("symbol_count", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		msg := vm.StringArg("compression.symbol_count", 1, args)
 		listfreq := SymbolCountOrd(msg)
 
-		out := vm.NewTable(len(listfreq), 0)
+		out := make([]*vm.Table, len(listfreq))
 		for i, sf := range listfreq {
-			pair := vm.NewTable(2, 0)
-			pair.Set(int64(1), string(sf.Symbol))
-			pair.Set(int64(2), int64(sf.Freq))
-			out.Set(int64(i+1), pair)
+			out[i] = native.Array([]vm.Value{string([]byte{byte(sf.Symbol)}), int64(sf.Freq)})
 		}
-		return []vm.Value{out}
-	}})
+		return []vm.Value{native.Array(out)}
+	})
 
-	methods.Set("codes", &vm.GoFunc{Name: "compression:codes", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("codes", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		msg := vm.StringArg("compression.codes", 1, args)
 		codes, err := buildCodes(msg)
-		if err != nil {
-			panic(vm.Errorf("compression.codes: %s", err.Error()))
-		}
+		native.Must("compression.codes", err)
 		return []vm.Value{codesToTable(codes)}
-	}})
+	})
 
-	methods.Set("encode", &vm.GoFunc{Name: "compression:encode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("encode", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		msg := vm.StringArg("compression.encode", 1, args)
 		codes, err := buildCodes(msg)
-		if err != nil {
-			panic(vm.Errorf("compression.encode: %s", err.Error()))
-		}
+		native.Must("compression.encode", err)
 		bits := bitsToString(HuffEncode(codes, msg))
 
 		out := vm.NewTable(0, 2)
 		out.Set("bits", bits)
 		out.Set("codes", codesToTable(codes))
 		return []vm.Value{out}
-	}})
+	})
 
-	methods.Set("decode", &vm.GoFunc{Name: "compression:decode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("decode", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		enc := vm.TableArg("compression.decode", 1, args)
 
 		bits, ok := enc.Get("bits").(string)
@@ -72,22 +60,14 @@ func newCompression() *vm.Table {
 		}
 
 		reverse, err := tableToReverseMap(codesTable)
-		if err != nil {
-			panic(vm.Errorf("compression.decode: %s", err.Error()))
-		}
+		native.Must("compression.decode", err)
 		decoded, err := decodeBits(bits, reverse)
-		if err != nil {
-			panic(vm.Errorf("compression.decode: %s", err.Error()))
-		}
+		native.Must("compression.decode", err)
 		return []vm.Value{decoded}
-	}})
+	})
 
 	addStdCodecs(methods)
-
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	return methods.Module("0.1.0").Table
 }
 
 func buildCodes(msg string) (map[rune][]bool, error) {
@@ -141,22 +121,13 @@ func bitsToString(bits []bool) string {
 }
 
 func codesToTable(codes map[rune][]bool) *vm.Table {
-	runes := make([]rune, 0, len(codes))
-	for r := range codes {
-		runes = append(runes, r)
-	}
-	sort.Slice(runes, func(i, j int) bool {
-		return runes[i] < runes[j]
-	})
+	runes := slices.Sorted(maps.Keys(codes))
 
-	t := vm.NewTable(len(runes), 0)
+	pairs := make([]*vm.Table, len(runes))
 	for i, r := range runes {
-		pair := vm.NewTable(2, 0)
-		pair.Set(int64(1), string([]byte{byte(r)}))
-		pair.Set(int64(2), bitsToString(codes[r]))
-		t.Set(int64(i+1), pair)
+		pairs[i] = native.Array([]string{string([]byte{byte(r)}), bitsToString(codes[r])})
 	}
-	return t
+	return native.Array(pairs)
 }
 
 func tableToReverseMap(t *vm.Table) (map[string]rune, error) {

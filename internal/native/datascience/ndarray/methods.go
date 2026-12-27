@@ -3,16 +3,16 @@ package ndarray
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
-func buildMeta() {
-	ndMethods = vm.NewTable(0, 32)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		ndMethods.Set(name, &vm.GoFunc{Name: "ndarray:" + name, Fn: fn})
-	}
+func buildMeta() *vm.Table {
+	methods := native.NewMethods("ndarray:")
+	set := methods.Add
 
 	set("shape", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:shape", args)
@@ -58,26 +58,26 @@ func buildMeta() {
 	})
 	set("copy", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:copy", args)
-		return []vm.Value{wrap(&ndarray{data: append([]float64(nil), a.data...), shape: append([]int(nil), a.shape...)})}
+		return []vm.Value{wrap(a.unary(func(x float64) float64 { return x }))}
 	})
 
 	reduction := func(name string, all func([]float64) float64) {
 		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
 			a := selfND("ndarray:"+name, args)
-			if ax := argAt(args, 2); ax != nil {
+			if ax := native.Arg(args, 2); ax != nil {
 				axis := int(vm.IntArg("ndarray:"+name, 2, args)) - 1
 				return []vm.Value{result(a.alongAxis("ndarray:"+name, axis, all))}
 			}
-			return []vm.Value{a.reduceAll(all)}
+			return []vm.Value{all(a.data)}
 		})
 	}
-	reduction("sum", sumf)
-	reduction("mean", meanf)
-	reduction("prod", prodf)
-	reduction("max", maxf)
-	reduction("min", minf)
-	reduction("std", stdf)
+	reduction("sum", native.Sumf)
+	reduction("mean", native.Meanf)
+	reduction("prod", native.Productf)
+	reduction("max", orNaN(native.Maxf))
+	reduction("min", orNaN(native.Minf))
 	reduction("var", varf)
+	reduction("std", func(xs []float64) float64 { return math.Sqrt(varf(xs)) })
 
 	set("argmax", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:argmax", args)
@@ -93,40 +93,28 @@ func buildMeta() {
 			return []vm.Value{wrap(selfND("ndarray:"+name, args).unary(f))}
 		})
 	}
-	unary("abs", math.Abs)
-	unary("exp", math.Exp)
-	unary("log", math.Log)
-	unary("sqrt", math.Sqrt)
-	unary("sin", math.Sin)
-	unary("cos", math.Cos)
-	unary("tanh", math.Tanh)
-	unary("floor", math.Floor)
-	unary("ceil", math.Ceil)
-	unary("neg", func(x float64) float64 { return -x })
-	unary("log2", math.Log2)
-	unary("log10", math.Log10)
-	unary("sign", func(x float64) float64 {
-		switch {
-		case x > 0:
-			return 1
-		case x < 0:
-			return -1
-		default:
+	for name, f := range map[string]func(float64) float64{
+		"abs": math.Abs, "floor": math.Floor, "ceil": math.Ceil, "round": math.Round,
+		"exp": math.Exp, "log": math.Log, "log2": math.Log2, "log10": math.Log10, "sqrt": math.Sqrt,
+		"sin": math.Sin, "cos": math.Cos, "asin": math.Asin, "acos": math.Acos, "atan": math.Atan,
+		"sinh": math.Sinh, "cosh": math.Cosh, "tanh": math.Tanh,
+		"neg": negate,
+		"sign": func(x float64) float64 {
+			switch {
+			case x > 0:
+				return 1
+			case x < 0:
+				return -1
+			}
 			return 0
-		}
-	})
-	unary("round", math.Round)
-	unary("sinh", math.Sinh)
-	unary("cosh", math.Cosh)
-	unary("asin", math.Asin)
-	unary("acos", math.Acos)
-	unary("atan", math.Atan)
+		},
+	} {
+		unary(name, f)
+	}
 
 	set("sort", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:sort", args)
-		out := append([]float64(nil), a.data...)
-		sort.Float64s(out)
-		return []vm.Value{wrap(&ndarray{data: out, shape: []int{len(out)}})}
+		return []vm.Value{wrap(vector(native.SortedCopy(a.data)))}
 	})
 
 	set("argsort", func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -140,7 +128,7 @@ func buildMeta() {
 		for i, v := range idx {
 			out[i] = float64(v + 1)
 		}
-		return []vm.Value{wrap(&ndarray{data: out, shape: []int{len(out)}})}
+		return []vm.Value{wrap(vector(out))}
 	})
 
 	set("median", func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -148,35 +136,25 @@ func buildMeta() {
 		if len(a.data) == 0 {
 			panic(vm.Errorf("ndarray:median: array is empty"))
 		}
-		s := append([]float64(nil), a.data...)
-		sort.Float64s(s)
-		mid := len(s) / 2
-		if len(s)%2 == 1 {
-			return []vm.Value{s[mid]}
-		}
-		return []vm.Value{(s[mid-1] + s[mid]) / 2}
+		return []vm.Value{native.Quantile(native.SortedCopy(a.data), 0.5)}
 	})
 
 	set("cumsum", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:cumsum", args)
-		out := make([]float64, len(a.data))
 		run := 0.0
-		for i, x := range a.data {
-			run += x
-			out[i] = run
-		}
-		return []vm.Value{wrap(&ndarray{data: out, shape: []int{len(out)}})}
+		out := a.unary(func(x float64) float64 { run += x; return run })
+		return []vm.Value{wrap(vector(out.data))}
 	})
 	set("diff", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:diff", args)
 		if len(a.data) < 2 {
-			return []vm.Value{wrap(&ndarray{data: []float64{}, shape: []int{0}})}
+			return []vm.Value{wrap(vector(nil))}
 		}
 		out := make([]float64, len(a.data)-1)
 		for i := 1; i < len(a.data); i++ {
 			out[i-1] = a.data[i] - a.data[i-1]
 		}
-		return []vm.Value{wrap(&ndarray{data: out, shape: []int{len(out)}})}
+		return []vm.Value{wrap(vector(out))}
 	})
 
 	set("any", func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -206,7 +184,7 @@ func buildMeta() {
 				out = append(out, float64(i+1))
 			}
 		}
-		return []vm.Value{wrap(&ndarray{data: out, shape: []int{len(out)}})}
+		return []vm.Value{wrap(vector(out))}
 	})
 
 	set("count_nonzero", func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -229,47 +207,30 @@ func buildMeta() {
 		a := selfND("ndarray:clip", args)
 		lo := vm.FloatArg("ndarray:clip", 2, args)
 		hi := vm.FloatArg("ndarray:clip", 3, args)
-		return []vm.Value{wrap(a.unary(func(x float64) float64 {
-			switch {
-			case x < lo:
-				return lo
-			case x > hi:
-				return hi
-			default:
-				return x
-			}
-		}))}
+		return []vm.Value{wrap(a.unary(func(x float64) float64 { return native.Clamp(x, lo, hi) }))}
 	})
 
 	binary := func(name string, op func(x, y float64) float64) {
 		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
 			a := selfND("ndarray:"+name, args)
-			b := ndArg("ndarray:"+name, argAt(args, 2))
+			b := ndArg("ndarray:"+name, native.Arg(args, 2))
 			return []vm.Value{wrap(ewise("ndarray:"+name, a, b, op))}
 		})
 	}
-	binary("add", func(x, y float64) float64 { return x + y })
-	binary("sub", func(x, y float64) float64 { return x - y })
-	binary("mul", func(x, y float64) float64 { return x * y })
-	binary("div", func(x, y float64) float64 { return x / y })
-
-	set("dot", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := selfND("ndarray:dot", args)
-		b := ndArg("ndarray:dot", argAt(args, 2))
-		return []vm.Value{result(matmul(a, b))}
-	})
-	set("matmul", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := selfND("ndarray:matmul", args)
-		b := ndArg("ndarray:matmul", argAt(args, 2))
-		return []vm.Value{result(matmul(a, b))}
-	})
+	for name, op := range arithmetic {
+		binary(name, op)
+	}
+	for _, name := range []string{"dot", "matmul"} {
+		site := "ndarray:" + name
+		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{result(matmul(selfND(site, args), ndArg(site, native.Arg(args, 2))))}
+		})
+	}
 
 	set("map", func(v *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:map", args)
-		fn := argAt(args, 2)
-		switch fn.(type) {
-		case *vm.Closure, *vm.GoFunc:
-		default:
+		fn := native.Arg(args, 2)
+		if !native.IsFunction(fn) {
 			panic(vm.Errorf("ndarray:map: argument must be a function, got %s", vm.TypeName(fn)))
 		}
 		r := &ndarray{data: make([]float64, len(a.data)), shape: append([]int(nil), a.shape...)}
@@ -290,50 +251,67 @@ func buildMeta() {
 	})
 	set("tolist", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:tolist", args)
-		t := vm.NewTable(len(a.data), 0)
-		for i, x := range a.data {
-			t.Set(int64(i+1), x)
-		}
-		return []vm.Value{t}
+		return []vm.Value{native.Array(a.data)}
 	})
 	set("show", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		fmt.Println(selfND("ndarray:show", args).render())
 		return nil
 	})
 
-	ndMeta = vm.NewTable(0, 16)
-	ndMeta.Set("__index", ndMethods)
-	ndMeta.Set("__tostring", &vm.GoFunc{Name: "ndarray:__tostring", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	_, meta := methods.Object()
+	meta.Add("__tostring", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{selfND("ndarray:__tostring", args).render()}
-	}})
-	ndMeta.Set("__len", &vm.GoFunc{Name: "ndarray:__len", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	})
+	meta.Add("__len", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := selfND("ndarray:__len", args)
 		if a.ndim() == 0 {
 			return []vm.Value{int64(1)}
 		}
 		return []vm.Value{int64(a.shape[0])}
-	}})
-	ndMeta.Set("__eq", &vm.GoFunc{Name: "ndarray:__eq", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := ndArg("ndarray:__eq", argAt(args, 1))
-		b := ndArg("ndarray:__eq", argAt(args, 2))
-		return []vm.Value{a.equal(b)}
-	}})
-	op := func(event, site string, f func(x, y float64) float64) {
-		ndMeta.Set(event, &vm.GoFunc{Name: "ndarray:" + event, Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-			a := ndArg(site, argAt(args, 1))
-			b := ndArg(site, argAt(args, 2))
-			return []vm.Value{wrap(ewise(site, a, b, f))}
-		}})
+	})
+	meta.Add("__eq", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		a, okA := asND(native.Arg(args, 1))
+		b, okB := asND(native.Arg(args, 2))
+		return []vm.Value{okA && okB && slices.Equal(a.shape, b.shape) && slices.Equal(a.data, b.data)}
+	})
+	for event, op := range map[string]struct {
+		symbol string
+		fn     func(x, y float64) float64
+	}{
+		"__add": {"+", arithmetic["add"]}, "__sub": {"-", arithmetic["sub"]},
+		"__mul": {"*", arithmetic["mul"]}, "__div": {"/", arithmetic["div"]},
+		"__mod": {"%", math.Mod}, "__pow": {"^", math.Pow},
+	} {
+		site := "ndarray:" + op.symbol
+		meta.Add(event, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{wrap(ewise(site, ndArg(site, native.Arg(args, 1)), ndArg(site, native.Arg(args, 2)), op.fn))}
+		})
 	}
-	op("__add", "ndarray:+", func(x, y float64) float64 { return x + y })
-	op("__sub", "ndarray:-", func(x, y float64) float64 { return x - y })
-	op("__mul", "ndarray:*", func(x, y float64) float64 { return x * y })
-	op("__div", "ndarray:/", func(x, y float64) float64 { return x / y })
-	op("__mod", "ndarray:%", math.Mod)
-	op("__pow", "ndarray:^", math.Pow)
-	ndMeta.Set("__unm", &vm.GoFunc{Name: "ndarray:__unm", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{wrap(ndArg("ndarray:__unm", argAt(args, 1)).unary(func(x float64) float64 { return -x }))}
-	}})
+	meta.Add("__unm", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{wrap(ndArg("ndarray:__unm", native.Arg(args, 1)).unary(negate))}
+	})
+	return meta.Table
+}
+
+var arithmetic = map[string]func(x, y float64) float64{
+	"add": func(x, y float64) float64 { return x + y },
+	"sub": func(x, y float64) float64 { return x - y },
+	"mul": func(x, y float64) float64 { return x * y },
+	"div": func(x, y float64) float64 { return x / y },
+}
+
+func negate(x float64) float64 { return -x }
+
+// varf is the population variance, NaN for an empty array.
+func varf(xs []float64) float64 { return native.SumSquaredDev(xs) / float64(len(xs)) }
+
+func orNaN(reduce func([]float64) float64) func([]float64) float64 {
+	return func(xs []float64) float64 {
+		if len(xs) == 0 {
+			return math.NaN()
+		}
+		return reduce(xs)
+	}
 }
 
 func argExtreme(xs []float64, wantMax bool) int {
@@ -370,41 +348,21 @@ func (a *ndarray) flatIndex(site string, idxArgs []vm.Value) int {
 	return off
 }
 
-func (a *ndarray) equal(b *ndarray) bool {
-	if len(a.shape) != len(b.shape) {
-		return false
-	}
-	for i := range a.shape {
-		if a.shape[i] != b.shape[i] {
-			return false
-		}
-	}
-	for i := range a.data {
-		if a.data[i] != b.data[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func (a *ndarray) toTable() vm.Value {
 	if a.ndim() == 0 {
 		return a.data[0]
 	}
 	var build func(shape []int, data []float64) *vm.Table
 	build = func(shape []int, data []float64) *vm.Table {
-		t := vm.NewTable(shape[0], 0)
 		if len(shape) == 1 {
-			for i := 0; i < shape[0]; i++ {
-				t.Set(int64(i+1), data[i])
-			}
-			return t
+			return native.Array(data)
 		}
-		stride := len(data) / shape[0]
-		for i := 0; i < shape[0]; i++ {
-			t.Set(int64(i+1), build(shape[1:], data[i*stride:(i+1)*stride]))
+		rows := make([]*vm.Table, shape[0])
+		stride := len(data) / max(shape[0], 1)
+		for i := range rows {
+			rows[i] = build(shape[1:], data[i*stride:(i+1)*stride])
 		}
-		return t
+		return native.Array(rows)
 	}
 	return build(a.shape, a.data)
 }

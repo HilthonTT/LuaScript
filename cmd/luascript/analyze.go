@@ -12,14 +12,10 @@ import (
 
 func runAnalyze(argv []string) int {
 	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	maxComplexity := fs.Int("max-complexity", 10,
 		"complexity threshold above which a function is flagged")
-	if err := fs.Parse(argv); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, argv); !ok {
+		return code
 	}
 
 	args := fs.Args()
@@ -30,14 +26,12 @@ func runAnalyze(argv []string) int {
 
 	src, err := os.ReadFile(args[0])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "analyze:", err)
-		return 1
+		return fail("analyze:", err)
 	}
 
 	report, err := analyze.Analyze(string(src), analyze.Options{MaxComplexity: *maxComplexity})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "analyze: parse:", err)
-		return 1
+		return fail("analyze: parse:", err)
 	}
 
 	io.WriteString(os.Stdout, report.String())

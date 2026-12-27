@@ -27,30 +27,23 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
+var subcommands = map[string]func(argv []string) int{
+	"analyze": runAnalyze,
+	"build":   runBuild,
+	"doc":     runDoc,
+	"fmt":     runFmt,
+	"lsp":     runLSP,
+	"man":     runDoc,
+	"pkg":     runPkg,
+	"profile": runProfile,
+	"test":    runTest,
+}
+
 func run(argv []string) int {
-	if len(argv) >= 1 && argv[0] == "fmt" {
-		return runFmt(argv[1:])
-	}
-	if len(argv) >= 1 && argv[0] == "build" {
-		return runBuild(argv[1:])
-	}
-	if len(argv) >= 1 && argv[0] == "analyze" {
-		return runAnalyze(argv[1:])
-	}
-	if len(argv) >= 1 && argv[0] == "test" {
-		return runTest(argv[1:])
-	}
-	if len(argv) >= 1 && argv[0] == "profile" {
-		return runProfile(argv[1:])
-	}
-	if len(argv) >= 1 && argv[0] == "pkg" {
-		return runPkg(argv[1:])
-	}
-	if len(argv) >= 1 && argv[0] == "lsp" {
-		return runLSP(argv[1:])
-	}
-	if len(argv) >= 1 && (argv[0] == "doc" || argv[0] == "man") {
-		return runDoc(argv[1:])
+	if len(argv) > 0 {
+		if sub, ok := subcommands[argv[0]]; ok {
+			return sub(argv[1:])
+		}
 	}
 
 	fs := flag.NewFlagSet("luascript", flag.ContinueOnError)
@@ -86,11 +79,8 @@ Flags:
 	gcPercent := fs.Int("gc-percent", 0, "set GOGC for the run (0 = leave default; negative disables GC)")
 	memLimit := fs.Int64("mem-limit", 0, "soft heap memory limit in bytes (0 = unlimited)")
 
-	if err := fs.Parse(argv); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, argv); !ok {
+		return code
 	}
 
 	switch {
@@ -104,8 +94,7 @@ Flags:
 			Live:    *bonsaiLive,
 			Message: *bonsaiMsg,
 		}); err != nil {
-			fmt.Fprintln(os.Stderr, "bonsai:", err)
-			return 1
+			return fail("bonsai:", err)
 		}
 		return 0
 	}
@@ -146,8 +135,7 @@ Flags:
 		r.DisassembleFile(file)
 	case *watch:
 		if err := r.WatchFile(file); err != nil {
-			fmt.Fprintln(os.Stderr, "luascript:", err)
-			return 1
+			return fail("luascript:", err)
 		}
 	case *timed:
 		start := time.Now()
@@ -164,8 +152,7 @@ Flags:
 // compile or run, or if any `require("test")` test in it failed.
 func scriptExitCode(err error, tests *scriptTestTracker) int {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "luascript:", err)
-		return 1
+		return fail("luascript:", err)
 	}
 	if tests.failed() {
 		return 1
@@ -178,52 +165,34 @@ func runFmt(argv []string) int {
 	write := fs.Bool("w", false, "write the formatted output back to the source file (no-op with stdin)")
 	width := fs.Int("width", 80, "target line width")
 	indent := fs.Int("indent", 2, "spaces per indent level")
-	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(argv); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, argv); !ok {
+		return code
 	}
 	files := fs.Args()
 	if len(files) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: luascript fmt [-w] [-width N] [-indent N] file.sk... | -")
+		fmt.Fprintln(os.Stderr, "usage: luascript fmt [-w] [-width N] [-indent N] file.lsc... | -")
 		return 2
 	}
 	opts := formatter.Options{Width: *width, Indent: *indent}
 	exit := 0
 	for _, path := range files {
+		read, name := os.ReadFile, path
 		if path == "-" {
-			src, err := io.ReadAll(os.Stdin)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "fmt: read stdin:", err)
-				return 1
-			}
-			out, err := formatter.Format(string(src), opts)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "fmt: stdin:", err)
-				exit = 1
-				continue
-			}
-			io.WriteString(os.Stdout, out)
-			continue
+			read, name = func(string) ([]byte, error) { return io.ReadAll(os.Stdin) }, "stdin"
 		}
-		src, err := os.ReadFile(path)
+		src, err := read(path)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "fmt:", err)
-			exit = 1
+			exit = fail("fmt:", err)
 			continue
 		}
 		out, err := formatter.Format(string(src), opts)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "fmt: %s: %v\n", path, err)
-			exit = 1
+			exit = fail("fmt: "+name+":", err)
 			continue
 		}
-		if *write {
+		if *write && path != "-" {
 			if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
-				fmt.Fprintf(os.Stderr, "fmt: write %s: %v\n", path, err)
-				exit = 1
+				exit = fail("fmt: write "+path+":", err)
 			}
 			continue
 		}

@@ -2,8 +2,8 @@ package classification
 
 import (
 	"math"
-	"sync"
-	"sync/atomic"
+
+	"github.com/hilthontt/luascript/v3/internal/native"
 )
 
 const defaultProb = 1e-11
@@ -13,11 +13,9 @@ type Class string
 type Classifier struct {
 	Classes         []Class
 	learned         int
-	seen            int32
 	datas           map[Class]*classData
 	tfIdf           bool
 	DidConvertTfIdf bool
-	mu              sync.RWMutex
 }
 
 type classData struct {
@@ -71,14 +69,6 @@ func newClassifier(tfIdf bool, classes []Class) *Classifier {
 	return c
 }
 
-func NewClassifierTfIdf(classes ...Class) *Classifier {
-	return newClassifier(true, classes)
-}
-
-func NewClassifier(classes ...Class) *Classifier {
-	return newClassifier(false, classes)
-}
-
 func (c *Classifier) getPriors() []float64 {
 	n := len(c.Classes)
 	priors := make([]float64, n)
@@ -100,16 +90,7 @@ func (c *Classifier) getPriors() []float64 {
 	return priors
 }
 
-func (c *Classifier) Learned() int {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.learned
-}
-
 func (c *Classifier) Learn(document []string, which Class) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if c.tfIdf {
 		if c.DidConvertTfIdf {
 			panicIfAlreadyConverted()
@@ -137,9 +118,6 @@ func (c *Classifier) Learn(document []string, which Class) {
 }
 
 func (c *Classifier) ConvertTermsFreqToTfIdf() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if c.DidConvertTfIdf {
 		panicIfAlreadyConverted()
 	}
@@ -168,9 +146,6 @@ func (c *Classifier) ConvertTermsFreqToTfIdf() {
 }
 
 func (c *Classifier) LogScores(document []string) ([]float64, int, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
 	if c.tfIdf && !c.DidConvertTfIdf {
 		panic("Using a TF-IDF classifier. Please call ConvertTermsFreqToTfIdf before calling LogScores.")
 	}
@@ -189,7 +164,6 @@ func (c *Classifier) LogScores(document []string) ([]float64, int, bool) {
 	}
 
 	inx, strict := findMax(scores)
-	atomic.AddInt32(&c.seen, 1)
 	return scores, inx, strict
 }
 
@@ -199,44 +173,11 @@ func (c *Classifier) Classify(document []string) (Class, []float64, bool) {
 	return class, scores, strict
 }
 
+// ProbScores normalises the log scores: multiplying the word probabilities
+// themselves reaches zero after a few hundred words.
 func (c *Classifier) ProbScores(doc []string) ([]float64, int, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	if c.tfIdf && !c.DidConvertTfIdf {
-		panic("Using a TF-IDF classifier. Please call ConvertTermsFreqToTfIdf before calling ProbScores.")
-	}
-
-	n := len(c.Classes)
-	scores := make([]float64, n)
-	priors := c.getPriors()
-	sum := float64(0)
-	strict := false
-	inx := 0
-
-	for i, class := range c.Classes {
-		data := c.datas[class]
-		score := priors[i]
-		for _, word := range doc {
-			score *= data.getWordProb(word)
-		}
-		scores[i] = score
-		sum += score
-	}
-	if sum == 0 {
-		equal := 1.0 / float64(n)
-		for i := range n {
-			scores[i] = equal
-		}
-		strict = false
-	} else {
-		for i := range n {
-			scores[i] /= sum
-		}
-		inx, strict = findMax(scores)
-	}
-	atomic.AddInt32(&c.seen, 1)
-	return scores, inx, strict
+	scores, inx, strict := c.LogScores(doc)
+	return native.Softmax(scores), inx, strict
 }
 
 func (c *Classifier) ClassifyProb(document []string) (Class, []float64, bool) {

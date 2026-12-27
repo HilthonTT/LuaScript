@@ -9,11 +9,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterPlotPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "plot", plotLoader)
+	native.Preload(v, "plot", newModule)
 }
 
 var palette = []string{
@@ -43,55 +44,44 @@ func (f *figure) nextColor() string { return palette[len(f.series)%len(palette)]
 
 const figKey = "\x00plotfig"
 
-var (
-	figMeta    *vm.Table
-	figMethods *vm.Table
-	metaOnce   sync.Once
-)
+var figMeta func() *vm.Table
 
-func plotLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	m := vm.NewTable(0, 8)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		m.Set(name, &vm.GoFunc{Name: "plot." + name, Fn: fn})
-	}
+func init() { figMeta = sync.OnceValue(buildMeta) }
 
-	set("figure", func(_ *vm.VM, args []vm.Value) []vm.Value {
+// adders append a series to a figure, reading its data from argument n on.
+var adders = map[string]func(f *figure, site string, args []vm.Value, n int){
+	"line": func(f *figure, site string, args []vm.Value, n int) { addXYSeries(f, site, "line", args, n) },
+	"scatter": func(f *figure, site string, args []vm.Value, n int) {
+		addXYSeries(f, site, "scatter", args, n)
+	},
+	"bar":       addBarSeries,
+	"histogram": addHistogram,
+}
+
+func newModule() *vm.Table {
+	m := native.NewMethods("plot.")
+	m.Add("figure", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		f := newFigure()
-		if opts, ok := argAt(args, 1).(*vm.Table); ok {
+		if opts, ok := native.Arg(args, 1).(*vm.Table); ok {
 			applyFigureOpts(f, opts)
 		}
 		return []vm.Value{wrap(f)}
 	})
-
-	oneShot := func(name, kind string) {
-		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+	for name, add := range adders {
+		m.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
 			f := newFigure()
-			addXYSeries(f, "plot."+name, kind, args, 1)
+			add(f, "plot."+name, args, 1)
 			return []vm.Value{wrap(f)}
 		})
 	}
-	oneShot("line", "line")
-	oneShot("scatter", "scatter")
-	set("bar", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		f := newFigure()
-		addBarSeries(f, "plot.bar", args, 1)
-		return []vm.Value{wrap(f)}
-	})
-	set("histogram", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		f := newFigure()
-		addHistogram(f, "plot.histogram", args, 1)
-		return []vm.Value{wrap(f)}
-	})
-
 	m.Set("VERSION", "0.1.0")
-	return []vm.Value{m}
+	return m.Table
 }
 
 func wrap(f *figure) *vm.Table {
-	metaOnce.Do(buildMeta)
 	t := vm.NewTable(0, 1)
 	t.Set(figKey, f)
-	t.SetMetatable(figMeta)
+	t.SetMetatable(figMeta())
 	return t
 }
 
@@ -99,53 +89,34 @@ func selfFig(site string, args []vm.Value) *figure {
 	if len(args) == 0 {
 		panic(vm.Errorf("%s: called without a receiver (use fig:method())", site))
 	}
-	t, ok := args[0].(*vm.Table)
-	if !ok {
-		panic(vm.Errorf("%s: receiver is not a figure", site))
+	if t, ok := args[0].(*vm.Table); ok {
+		if f, ok := t.Get(figKey).(*figure); ok {
+			return f
+		}
 	}
-	f, ok := t.Get(figKey).(*figure)
-	if !ok {
-		panic(vm.Errorf("%s: receiver is not a figure", site))
-	}
-	return f
+	panic(vm.Errorf("%s: receiver is not a figure", site))
 }
 
-func buildMeta() {
-	figMethods = vm.NewTable(0, 12)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		figMethods.Set(name, &vm.GoFunc{Name: "figure:" + name, Fn: fn})
-	}
-
-	set("line", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		f := selfFig("figure:line", args)
-		addXYSeries(f, "figure:line", "line", args, 2)
-		return []vm.Value{args[0]}
-	})
-	set("scatter", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		f := selfFig("figure:scatter", args)
-		addXYSeries(f, "figure:scatter", "scatter", args, 2)
-		return []vm.Value{args[0]}
-	})
-	set("bar", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		f := selfFig("figure:bar", args)
-		addBarSeries(f, "figure:bar", args, 2)
-		return []vm.Value{args[0]}
-	})
-	set("histogram", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		f := selfFig("figure:histogram", args)
-		addHistogram(f, "figure:histogram", args, 2)
-		return []vm.Value{args[0]}
-	})
-
-	setter := func(name string, apply func(*figure, vm.Value)) {
+func buildMeta() *vm.Table {
+	methods := native.NewMethods("figure:")
+	set := methods.Add
+	for name, add := range adders {
+		site := "figure:" + name
 		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
-			apply(selfFig("figure:"+name, args), argAt(args, 2))
+			add(selfFig(site, args), site, args, 2)
 			return []vm.Value{args[0]}
 		})
 	}
-	setter("title", func(f *figure, v vm.Value) { f.title = asString(v) })
-	setter("xlabel", func(f *figure, v vm.Value) { f.xlabel = asString(v) })
-	setter("ylabel", func(f *figure, v vm.Value) { f.ylabel = asString(v) })
+
+	setter := func(name string, apply func(*figure, vm.Value)) {
+		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			apply(selfFig("figure:"+name, args), native.Arg(args, 2))
+			return []vm.Value{args[0]}
+		})
+	}
+	setter("title", func(f *figure, v vm.Value) { f.title = vm.ToString(v) })
+	setter("xlabel", func(f *figure, v vm.Value) { f.xlabel = vm.ToString(v) })
+	setter("ylabel", func(f *figure, v vm.Value) { f.ylabel = vm.ToString(v) })
 	set("size", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		f := selfFig("figure:size", args)
 		f.width = int(vm.IntArg("figure:size", 2, args))
@@ -165,19 +136,12 @@ func buildMeta() {
 		return []vm.Value{args[0]}
 	})
 
-	figMeta = vm.NewTable(0, 2)
-	figMeta.Set("__index", figMethods)
-	figMeta.Set("__tostring", &vm.GoFunc{Name: "figure:__tostring", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	_, meta := methods.Object()
+	meta.Add("__tostring", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		f := selfFig("figure:__tostring", args)
 		return []vm.Value{fmt.Sprintf("Figure(%q, %d series, %dx%d)", f.title, len(f.series), f.width, f.height)}
-	}})
-}
-
-func argAt(args []vm.Value, i int) vm.Value {
-	if i < 1 || i > len(args) {
-		return nil
-	}
-	return args[i-1]
+	})
+	return meta.Table
 }
 
 func applyFigureOpts(f *figure, opts *vm.Table) {
@@ -214,10 +178,10 @@ func numsFromTable(site string, t *vm.Table) []float64 {
 func seriesOpts(f *figure, args []vm.Value, pos int) (label, color string) {
 	color = f.nextColor()
 	// A bare string is shorthand for { label = s }.
-	if s, ok := argAt(args, pos).(string); ok {
+	if s, ok := native.Arg(args, pos).(string); ok {
 		return s, color
 	}
-	if opts, ok := argAt(args, pos).(*vm.Table); ok {
+	if opts, ok := native.Arg(args, pos).(*vm.Table); ok {
 		if s, ok := opts.Get("label").(string); ok {
 			label = s
 		}
@@ -232,16 +196,13 @@ func addXYSeries(f *figure, site, kind string, args []vm.Value, base int) {
 	first := vm.TableArg(site, base, args)
 	var xs, ys []float64
 	optPos := base + 1
-	if second, ok := argAt(args, base+1).(*vm.Table); ok {
+	if second, ok := native.Arg(args, base+1).(*vm.Table); ok {
 		xs = numsFromTable(site, first)
 		ys = numsFromTable(site, second)
 		optPos = base + 2
 	} else {
 		ys = numsFromTable(site, first)
-		xs = make([]float64, len(ys))
-		for i := range xs {
-			xs[i] = float64(i + 1)
-		}
+		xs = positions(len(ys))
 	}
 	if len(xs) != len(ys) {
 		panic(vm.Errorf("%s: x and y have different lengths (%d vs %d)", site, len(xs), len(ys)))
@@ -255,7 +216,7 @@ func addBarSeries(f *figure, site string, args []vm.Value, base int) {
 	var ys []float64
 	var xs []float64
 	optPos := base + 1
-	if second, ok := argAt(args, base+1).(*vm.Table); ok {
+	if second, ok := native.Arg(args, base+1).(*vm.Table); ok {
 		ys = numsFromTable(site, second)
 		if cats, ok := stringsFromTable(first); ok {
 			f.xcats = cats
@@ -275,48 +236,29 @@ func addBarSeries(f *figure, site string, args []vm.Value, base int) {
 	f.series = append(f.series, &series{kind: "bar", xs: xs, ys: ys, label: label, color: color})
 }
 
-// maxHistogramBins bounds the per-bin allocation: bins comes straight from
-// the script, and make([]float64, 1e13) is a fatal out-of-memory, not an
-// error pcall can catch.
-const maxHistogramBins = 1 << 20
-
 func addHistogram(f *figure, site string, args []vm.Value, base int) {
 	vals := numsFromTable(site, vm.TableArg(site, base, args))
 	bins := 10
-	if b := argAt(args, base+1); b != nil {
+	if b := native.Arg(args, base+1); b != nil {
 		if bi, ok := vm.ToInteger(b); ok {
 			bins = int(bi)
 		}
 	}
-	if bins < 1 || bins > maxHistogramBins {
-		panic(vm.Errorf("%s: bins must be between 1 and %d", site, maxHistogramBins))
+	if bins < 1 || bins > native.MaxHistogramBins {
+		panic(vm.Errorf("%s: bins must be between 1 and %d", site, native.MaxHistogramBins))
 	}
 	if len(vals) == 0 {
 		f.series = append(f.series, &series{kind: "bar", color: f.nextColor()})
 		return
 	}
-	lo, hi := vals[0], vals[0]
-	for _, v := range vals {
-		lo, hi = math.Min(lo, v), math.Max(hi, v)
-	}
+	lo, hi := native.Minf(vals), native.Maxf(vals)
 	if lo == hi {
 		hi = lo + 1
 	}
-	w := (hi - lo) / float64(bins)
-	counts := make([]float64, bins)
+	counts, w := native.Histogram(vals, lo, hi, bins)
 	centers := make([]float64, bins)
-	for i := 0; i < bins; i++ {
+	for i := range centers {
 		centers[i] = lo + w*(float64(i)+0.5)
-	}
-	for _, v := range vals {
-		idx := int((v - lo) / w)
-		if idx >= bins {
-			idx = bins - 1
-		}
-		if idx < 0 {
-			idx = 0
-		}
-		counts[idx]++
 	}
 	label, color := seriesOpts(f, args, base+2)
 	f.series = append(f.series, &series{kind: "bar", xs: centers, ys: counts, label: label, color: color, hist: true})
@@ -346,13 +288,6 @@ func stringsFromTable(t *vm.Table) ([]string, bool) {
 	return out, true
 }
 
-func asString(v vm.Value) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return vm.ToString(v)
-}
-
 func (f *figure) dataBounds() (xlo, xhi, ylo, yhi float64) {
 	xlo, ylo = math.Inf(1), math.Inf(1)
 	xhi, yhi = math.Inf(-1), math.Inf(-1)
@@ -367,7 +302,7 @@ func (f *figure) dataBounds() (xlo, xhi, ylo, yhi float64) {
 	if !any {
 		return 0, 1, 0, 1
 	}
-	bars := f.hasBars()
+	bars := f.barSeriesCount() > 0
 	if bars {
 		ylo = math.Min(ylo, 0)
 		yhi = math.Max(yhi, 0)
@@ -422,15 +357,6 @@ func (f *figure) barStep() float64 {
 		return 1
 	}
 	return step
-}
-
-func (f *figure) hasBars() bool {
-	for _, s := range f.series {
-		if s.kind == "bar" {
-			return true
-		}
-	}
-	return false
 }
 
 func (f *figure) barSeriesCount() int {
@@ -516,10 +442,10 @@ func (f *figure) renderSVG() string {
 				}
 				fmt.Fprintf(&pts, "%.2f,%.2f", sx(s.xs[i]), sy(s.ys[i]))
 			}
-			fmt.Fprintf(&b, `<polyline points="%s" fill="none" stroke="%s" stroke-width="2"/>`, pts.String(), s.color)
+			fmt.Fprintf(&b, `<polyline points="%s" fill="none" stroke="%s" stroke-width="2"/>`, pts.String(), xmlEscape(s.color))
 		case "scatter":
 			for i := range s.xs {
-				fmt.Fprintf(&b, `<circle cx="%.2f" cy="%.2f" r="3.5" fill="%s"/>`, sx(s.xs[i]), sy(s.ys[i]), s.color)
+				fmt.Fprintf(&b, `<circle cx="%.2f" cy="%.2f" r="3.5" fill="%s"/>`, sx(s.xs[i]), sy(s.ys[i]), xmlEscape(s.color))
 			}
 		case "bar":
 			slot := f.barStep() / (xhi - xlo) * float64(plotW)
@@ -537,7 +463,7 @@ func (f *figure) renderSVG() string {
 					top, h = baseline, -h
 				}
 				fmt.Fprintf(&b, `<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" fill="%s"/>`,
-					x, top, math.Max(1, barW-1), h, s.color)
+					x, top, math.Max(1, barW-1), h, xmlEscape(s.color))
 			}
 			barIdx++
 		}
@@ -562,7 +488,7 @@ func (f *figure) renderSVG() string {
 		ly := mT + 4
 		for i, e := range legend {
 			y := ly + i*18
-			fmt.Fprintf(&b, `<rect x="%d" y="%d" width="12" height="12" fill="%s"/>`, lx, y, e.color)
+			fmt.Fprintf(&b, `<rect x="%d" y="%d" width="12" height="12" fill="%s"/>`, lx, y, xmlEscape(e.color))
 			fmt.Fprintf(&b, `<text x="%d" y="%d" font-size="11" fill="#111" dominant-baseline="middle">%s</text>`,
 				lx+18, y+6, xmlEscape(e.label))
 		}
@@ -591,7 +517,13 @@ func niceTicks(lo, hi float64, want int) []float64 {
 	step := niceStep(lo, hi, want)
 	start := math.Ceil(lo/step-1e-9) * step
 	var ticks []float64
-	for t := start; t <= hi+step*1e-9; t += step {
+	// niceStep gives at most 1.5*want ticks. Counting them, rather than adding
+	// step until t passes hi, ends even where t+step == t (data near 1e16).
+	for i := range 2 * want {
+		t := start + float64(i)*step
+		if !(t <= hi+step*1e-9) {
+			break
+		}
 		ticks = append(ticks, t)
 	}
 	return ticks
@@ -629,7 +561,4 @@ func fmtTick(x float64) string {
 	return strconv.FormatFloat(x, 'g', 4, 64)
 }
 
-func xmlEscape(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
-	return r.Replace(s)
-}
+var xmlEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace

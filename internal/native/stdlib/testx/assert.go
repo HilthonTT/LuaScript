@@ -2,15 +2,14 @@ package testx
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
-func failf(format string, args ...any) {
-	panic(vm.Errorf("%s", fmt.Sprintf(format, args...)))
-}
+func fail(msg string) { panic(vm.Errorf("%s", msg)) }
 
 func detail(head, msg string, lines ...string) string {
 	var b strings.Builder
@@ -38,7 +37,7 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		got := vm.AnyArg("test.assert_eq", 1, args)
 		want := vm.AnyArg("test.assert_eq", 2, args)
 		if !v.EqualMM(got, want) {
-			failf("%s", detail("assert_eq failed", optMsg(args, 3),
+			fail(detail("assert_eq failed", optMsg(args, 3),
 				"expected: "+render(v, want),
 				"actual:   "+render(v, got)))
 		}
@@ -49,7 +48,7 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		got := vm.AnyArg("test.assert_ne", 1, args)
 		unwanted := vm.AnyArg("test.assert_ne", 2, args)
 		if v.EqualMM(got, unwanted) {
-			failf("%s", detail("assert_ne failed", optMsg(args, 3),
+			fail(detail("assert_ne failed", optMsg(args, 3),
 				"both values are "+render(v, got)))
 		}
 		return nil
@@ -59,40 +58,32 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		got := vm.AnyArg("test.assert_deep_eq", 1, args)
 		want := vm.AnyArg("test.assert_deep_eq", 2, args)
 		if !deepEqual(v, got, want, map[pair]bool{}) {
-			failf("%s", detail("assert_deep_eq failed", optMsg(args, 3),
+			fail(detail("assert_deep_eq failed", optMsg(args, 3),
 				"expected: "+render(v, want),
 				"actual:   "+render(v, got)))
 		}
 		return nil
 	})
 
-	set("assert_true", func(v *vm.VM, args []vm.Value) []vm.Value {
-		got := vm.AnyArg("test.assert_true", 1, args)
-		if !vm.IsTruthy(got) {
-			failf("%s", detail("assert_true failed", optMsg(args, 2),
-				"value: "+render(v, got)))
-		}
-		return nil
-	})
-	set("assert_false", func(v *vm.VM, args []vm.Value) []vm.Value {
-		got := vm.AnyArg("test.assert_false", 1, args)
-		if vm.IsTruthy(got) {
-			failf("%s", detail("assert_false failed", optMsg(args, 2),
-				"value: "+render(v, got)))
-		}
-		return nil
-	})
+	for name, want := range map[string]bool{"assert_true": true, "assert_false": false} {
+		set(name, func(v *vm.VM, args []vm.Value) []vm.Value {
+			if got := vm.AnyArg("test."+name, 1, args); vm.IsTruthy(got) != want {
+				fail(detail(name+" failed", optMsg(args, 2), "value: "+render(v, got)))
+			}
+			return nil
+		})
+	}
 
 	set("assert_nil", func(v *vm.VM, args []vm.Value) []vm.Value {
 		if len(args) > 0 && args[0] != nil {
-			failf("%s", detail("assert_nil failed", optMsg(args, 2),
+			fail(detail("assert_nil failed", optMsg(args, 2),
 				"value: "+render(v, args[0])))
 		}
 		return nil
 	})
 	set("assert_not_nil", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		if len(args) == 0 || args[0] == nil {
-			failf("%s", detail("assert_not_nil failed", optMsg(args, 2),
+			fail(detail("assert_not_nil failed", optMsg(args, 2),
 				"value is nil"))
 		}
 		return nil
@@ -102,7 +93,7 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		got := vm.FloatArg("test.assert_near", 1, args)
 		want := vm.FloatArg("test.assert_near", 2, args)
 		eps, msg := 1e-9, ""
-		if len(args) >= 3 {
+		if len(args) >= 3 && args[2] != nil {
 			if s, ok := args[2].(string); ok {
 				msg = s
 			} else {
@@ -110,8 +101,9 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 				msg = optMsg(args, 4)
 			}
 		}
-		if diff := abs(got - want); diff > eps {
-			failf("%s", detail("assert_near failed", msg,
+		// Equal infinities have no difference to compare, and NaN is near nothing.
+		if diff := math.Abs(got - want); got != want && !(diff <= eps) {
+			fail(detail("assert_near failed", msg,
 				fmt.Sprintf("expected: %v (±%v)", want, eps),
 				fmt.Sprintf("actual:   %v", got),
 				fmt.Sprintf("diff:     %v", diff)))
@@ -123,7 +115,7 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		got := vm.AnyArg("test.assert_type", 1, args)
 		want := vm.StringArg("test.assert_type", 2, args)
 		if actual := vm.TypeName(got); actual != want {
-			failf("%s", detail("assert_type failed", optMsg(args, 3),
+			fail(detail("assert_type failed", optMsg(args, 3),
 				"expected type: "+want,
 				"actual type:   "+actual,
 				"value:         "+render(v, got)))
@@ -144,7 +136,7 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 			panic(vm.Errorf("bad argument #1 to 'test.assert_len' (string or table expected, got %s)", vm.TypeName(got)))
 		}
 		if actual != want {
-			failf("%s", detail("assert_len failed", optMsg(args, 3),
+			fail(detail("assert_len failed", optMsg(args, 3),
 				fmt.Sprintf("expected length: %d", want),
 				fmt.Sprintf("actual length:   %d", actual),
 				"value: "+render(v, got)))
@@ -162,13 +154,13 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 				panic(vm.Errorf("bad argument #2 to 'test.assert_contains' (string expected, got %s)", vm.TypeName(needle)))
 			}
 			if !strings.Contains(h, n) {
-				failf("%s", detail("assert_contains failed", optMsg(args, 3),
+				fail(detail("assert_contains failed", optMsg(args, 3),
 					"haystack: "+strconv.Quote(h),
 					"needle:   "+strconv.Quote(n)))
 			}
 		case *vm.Table:
 			if !tableContains(v, h, needle) {
-				failf("%s", detail("assert_contains failed", optMsg(args, 3),
+				fail(detail("assert_contains failed", optMsg(args, 3),
 					"table:  "+render(v, h),
 					"needle: "+render(v, needle)))
 			}
@@ -182,7 +174,7 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		s := vm.StringArg("test.assert_match", 1, args)
 		pat := vm.StringArg("test.assert_match", 2, args)
 		if !patternMatches(s, pat) {
-			failf("%s", detail("assert_match failed", optMsg(args, 3),
+			fail(detail("assert_match failed", optMsg(args, 3),
 				"pattern: "+strconv.Quote(pat),
 				"subject: "+strconv.Quote(s)))
 		}
@@ -198,13 +190,13 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		}
 		_, errVal, failed := v.SafeCall(fn, nil)
 		if !failed {
-			failf("%s", detail("assert_error failed", msg,
+			fail(detail("assert_error failed", msg,
 				"the function returned normally; an error was expected"))
 		}
 		if pat != "" {
 			text := vm.ToStringMM(v, errVal)
 			if !patternMatches(text, pat) {
-				failf("%s", detail("assert_error failed", msg,
+				fail(detail("assert_error failed", msg,
 					"pattern: "+strconv.Quote(pat),
 					"error:   "+strconv.Quote(text)))
 			}
@@ -216,7 +208,7 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		fn := vm.AnyArg("test.assert_no_error", 1, args)
 		res, errVal, failed := v.SafeCall(fn, nil)
 		if failed {
-			failf("%s", detail("assert_no_error failed", optMsg(args, 2),
+			fail(detail("assert_no_error failed", optMsg(args, 2),
 				"error: "+vm.ToStringMM(v, errVal)))
 		}
 		return res
@@ -227,16 +219,9 @@ func registerAssertions(set func(string, func(*vm.VM, []vm.Value) []vm.Value)) {
 		if msg == "" {
 			msg = "test failed"
 		}
-		failf("%s", msg)
+		fail(msg)
 		return nil
 	})
-}
-
-func abs(f float64) float64 {
-	if f < 0 {
-		return -f
-	}
-	return f
 }
 
 func patternMatches(s, pat string) bool {
@@ -245,17 +230,12 @@ func patternMatches(s, pat string) bool {
 }
 
 func tableContains(v *vm.VM, t *vm.Table, needle vm.Value) bool {
-	var key vm.Value
-	for {
-		k, val := t.Next(key)
-		if k == nil {
-			return false
-		}
+	for k, val := t.Next(nil); k != nil; k, val = t.Next(k) {
 		if v.EqualMM(val, needle) {
 			return true
 		}
-		key = k
 	}
+	return false
 }
 
 type pair struct{ a, b *vm.Table }
@@ -282,17 +262,12 @@ func deepEqual(v *vm.VM, a, b vm.Value, seen map[pair]bool) bool {
 	if ta.EntryCount() != tb.EntryCount() {
 		return false
 	}
-	var key vm.Value
-	for {
-		k, av := ta.Next(key)
-		if k == nil {
-			return true
-		}
+	for k, av := ta.Next(nil); k != nil; k, av = ta.Next(k) {
 		if !deepEqual(v, av, tb.Get(k), seen) {
 			return false
 		}
-		key = k
 	}
+	return true
 }
 
 func hasMeta(t *vm.Table, name string) bool {
@@ -334,13 +309,7 @@ func previewTable(v *vm.VM, t *vm.Table, depth int) string {
 		parts = append(parts, renderNested(v, t.Get(i), depth+1))
 	}
 
-	var key vm.Value
-	for {
-		k, val := t.Next(key)
-		if k == nil {
-			break
-		}
-		key = k
+	for k, val := t.Next(nil); k != nil; k, val = t.Next(k) {
 		if i, ok := k.(int64); ok && i >= 1 && i <= n {
 			continue
 		}

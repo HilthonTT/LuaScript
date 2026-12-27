@@ -43,7 +43,7 @@ f:write("hi"); f:close()`,
 			{Name: "hostname", Kind: EntryFunction, Signature: "os.hostname(): string",
 				Summary: "The host machine's name."},
 			{Name: "exit", Kind: EntryFunction, Signature: "os.exit([code])",
-				Summary: "Terminates the process immediately with the given exit code. Deferred blocks do not run."},
+				Summary: "Terminates the process immediately with the given exit code; true or nothing means 0 and false means 1. Deferred blocks do not run."},
 			{Name: "execute", Kind: EntryFunction, Signature: `os.execute([cmd]): true?, string, number`,
 				Summary: `Runs cmd through the system shell and returns true, "exit", 0 on success or nil, "exit", status on failure (as in Lua 5.4). With no argument it reports whether a shell is available.`},
 			{Name: "open", Kind: EntryFunction, Signature: "os.open(path, flags, perm): file",
@@ -181,7 +181,11 @@ values are ignored):
   query             table   appended to the URL as a query string
   timeout           number  seconds
   username/password string  HTTP basic auth
-  follow_redirects  boolean false makes the 3xx itself the response`,
+  follow_redirects  boolean false makes the 3xx itself the response
+
+Authorization, Cookie and Proxy-Authorization headers are dropped when a
+redirect leads to another host, port or scheme, and a client's own
+credentials are only sent to URLs under its base_url.`,
 		Example: `local http = require("http")
 local res = http.get("https://example.com")
 if res.ok then print(#res.body) end

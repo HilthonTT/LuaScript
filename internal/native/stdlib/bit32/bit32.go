@@ -1,154 +1,107 @@
 package bit32
 
 import (
+	"math"
 	"math/bits"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterBit32Preload(v *vm.VM) {
-	vm.RegisterPreload(v, "bit32", loader)
-}
-
-func loader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	return []vm.Value{newBit32()}
+	native.Preload(v, "bit32", newBit32)
 }
 
 func u32(name string, idx int, args []vm.Value) uint32 {
-	n := vm.IntArg(name, idx, args)
-	return uint32(n & 0xFFFFFFFF)
-}
-
-func foldBinary(name string, args []vm.Value, identity uint32, op func(a, b uint32) uint32) int64 {
-	acc := identity
-	for i := range args {
-		acc = op(acc, u32(name, i+1, args))
-	}
-	return int64(acc)
+	return uint32(vm.IntArg(name, idx, args))
 }
 
 func newBit32() *vm.Table {
-	m := vm.NewTable(0, 1)
-	methods := vm.NewTable(0, 14)
-	add := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "bit32." + name, Fn: fn})
-	}
+	methods := native.NewMethods("bit32.")
 
-	add("band", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{foldBinary("band", args, 0xFFFFFFFF, func(a, b uint32) uint32 { return a & b })}
-	})
-	add("bor", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{foldBinary("bor", args, 0, func(a, b uint32) uint32 { return a | b })}
-	})
-	add("bxor", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{foldBinary("bxor", args, 0, func(a, b uint32) uint32 { return a ^ b })}
-	})
-	add("bnot", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{int64(^u32("bnot", 1, args))}
-	})
-	add("btest", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		acc := uint32(0xFFFFFFFF)
+	fold := func(name string, args []vm.Value, acc uint32, op func(a, b uint32) uint32) uint32 {
 		for i := range args {
-			acc &= u32("btest", i+1, args)
+			acc = op(acc, u32(name, i+1, args))
 		}
-		return []vm.Value{acc != 0}
+		return acc
+	}
+	and := func(a, b uint32) uint32 { return a & b }
+	addFold := func(name string, identity uint32, op func(a, b uint32) uint32) {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{int64(fold(name, args, identity, op))}
+		})
+	}
+	addFold("band", math.MaxUint32, and)
+	addFold("bor", 0, func(a, b uint32) uint32 { return a | b })
+	addFold("bxor", 0, func(a, b uint32) uint32 { return a ^ b })
+	methods.Add("btest", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{fold("btest", args, math.MaxUint32, and) != 0}
 	})
 
-	add("lshift", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := u32("lshift", 1, args)
-		n := vm.IntArg("lshift", 2, args)
-		return []vm.Value{int64(shiftLeft(x, int(n)))}
-	})
-	add("rshift", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := u32("rshift", 1, args)
-		n := vm.IntArg("rshift", 2, args)
-		return []vm.Value{int64(shiftRight(x, int(n)))}
-	})
-	add("arshift", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := u32("arshift", 1, args)
-		n := vm.IntArg("arshift", 2, args)
-		return []vm.Value{int64(arithShiftRight(x, int(n)))}
-	})
-	add("lrotate", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := u32("lrotate", 1, args)
-		n := int(vm.IntArg("lrotate", 2, args))
-		return []vm.Value{int64(bits.RotateLeft32(x, n))}
-	})
-	add("rrotate", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := u32("rrotate", 1, args)
-		n := int(vm.IntArg("rrotate", 2, args))
-		return []vm.Value{int64(bits.RotateLeft32(x, -n))}
-	})
+	addUnary := func(name string, op func(x uint32) uint32) {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{int64(op(u32(name, 1, args)))}
+		})
+	}
+	addUnary("bnot", func(x uint32) uint32 { return ^x })
+	addUnary("bswap", bits.ReverseBytes32)
 
-	add("extract", func(_ *vm.VM, args []vm.Value) []vm.Value {
+	addShift := func(name string, op func(x uint32, n int) uint32) {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{int64(op(u32(name, 1, args), int(vm.IntArg(name, 2, args))))}
+		})
+	}
+	addShift("lshift", shiftLeft)
+	addShift("rshift", func(x uint32, n int) uint32 { return shiftLeft(x, negate(n)) })
+	addShift("arshift", func(x uint32, n int) uint32 {
+		if n < 0 {
+			return shiftLeft(x, negate(n))
+		}
+		return uint32(int32(x) >> uint(n))
+	})
+	addShift("lrotate", bits.RotateLeft32)
+	addShift("rrotate", func(x uint32, n int) uint32 { return bits.RotateLeft32(x, -n) })
+
+	methods.Add("extract", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		n := u32("extract", 1, args)
-		field := int(vm.IntArg("extract", 2, args))
-		width := 1
-		if len(args) >= 3 {
-			width = int(vm.IntArg("extract", 3, args))
-		}
-		checkField(field, width)
-		mask := uint32((1<<width)-1) << field
-		return []vm.Value{int64((n & mask) >> field)}
+		field, mask := fieldMask("extract", 2, args)
+		return []vm.Value{int64(n >> field & mask)}
 	})
-	add("replace", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		n := u32("replace", 1, args)
-		v := u32("replace", 2, args)
-		field := int(vm.IntArg("replace", 3, args))
-		width := 1
-		if len(args) >= 4 {
-			width = int(vm.IntArg("replace", 4, args))
-		}
-		checkField(field, width)
-		mask := uint32((1<<width)-1) << field
-		return []vm.Value{int64((n &^ mask) | ((v << field) & mask))}
+	methods.Add("replace", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		n, v := u32("replace", 1, args), u32("replace", 2, args)
+		field, mask := fieldMask("replace", 3, args)
+		return []vm.Value{int64(n&^(mask<<field) | (v&mask)<<field)}
 	})
 
-	add("bswap", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{int64(bits.ReverseBytes32(u32("bswap", 1, args)))}
-	})
-
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	return methods.Module("").Table
 }
 
+// negate is -n, except that math.mininteger (which has no negation) becomes
+// the largest shift rather than itself.
+func negate(n int) int {
+	if n == math.MinInt {
+		return math.MaxInt
+	}
+	return -n
+}
+
+// shiftLeft shifts right when n is negative; Go shifts of 32 or more give 0.
 func shiftLeft(x uint32, n int) uint32 {
 	if n < 0 {
-		return shiftRight(x, -n)
-	}
-	if n >= 32 {
-		return 0
+		return x >> uint(negate(n))
 	}
 	return x << uint(n)
 }
 
-func shiftRight(x uint32, n int) uint32 {
-	if n < 0 {
-		return shiftLeft(x, -n)
+// fieldMask reads the (field [, width]) arguments starting at argument n.
+func fieldMask(name string, n int, args []vm.Value) (field int64, mask uint32) {
+	field = vm.IntArg(name, n, args)
+	width := int64(1)
+	if len(args) > n {
+		width = vm.IntArg(name, n+1, args)
 	}
-	if n >= 32 {
-		return 0
-	}
-	return x >> uint(n)
-}
-
-func arithShiftRight(x uint32, n int) uint32 {
-	if n < 0 {
-		return shiftLeft(x, -n)
-	}
-	if n >= 32 {
-		if x&0x80000000 != 0 {
-			return 0xFFFFFFFF
-		}
-		return 0
-	}
-	return uint32(int32(x) >> uint(n))
-}
-
-func checkField(field, width int) {
-	if field < 0 || width < 1 || field+width > 32 {
+	if field < 0 || field > 31 || width < 1 || width > 32-field {
 		panic(vm.Errorf("bit32: field out of range (field=%d, width=%d, must satisfy 0 <= field, 1 <= width, field+width <= 32)", field, width))
 	}
+	return field, uint32(1<<width - 1)
 }

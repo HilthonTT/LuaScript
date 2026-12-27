@@ -1,48 +1,38 @@
 package dataframe
 
 import (
-	encodingcsv "encoding/csv"
 	"fmt"
 	"math"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/native"
+	"github.com/hilthontt/luascript/v3/internal/native/datascience/csv"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterDataFramePreload(v *vm.VM) {
-	vm.RegisterPreload(v, "dataframe", dfLoader)
+	native.Preload(v, "dataframe", newModule)
 }
 
-func dfLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	m := vm.NewTable(0, 4)
-	methods := vm.NewTable(0, 4)
-
-	methods.Set("new", &vm.GoFunc{Name: "dataframe.new", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+func newModule() *vm.Table {
+	methods := native.NewMethods("dataframe.")
+	methods.Add("new", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{wrap(fromColumns(vm.TableArg("dataframe.new", 1, args)))}
-	}})
-	methods.Set("from_rows", &vm.GoFunc{Name: "dataframe.from_rows", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	})
+	methods.Add("from_rows", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{wrap(fromRows(vm.TableArg("dataframe.from_rows", 1, args)))}
-	}})
-	methods.Set("from_csv", &vm.GoFunc{Name: "dataframe.from_csv", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	})
+	methods.Add("from_csv", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		path := vm.StringArg("dataframe.from_csv", 1, args)
 		numbers := true
-		if t, ok := arg(args, 2).(*vm.Table); ok {
-			if t.Get("numbers") != nil {
-				numbers = vm.IsTruthy(t.Get("numbers"))
-			}
+		if t, ok := native.Arg(args, 2).(*vm.Table); ok && t.Get("numbers") != nil {
+			numbers = vm.IsTruthy(t.Get("numbers"))
 		}
 		return []vm.Value{wrap(fromCSV(path, numbers))}
-	}})
-
-	m.Set("VERSION", "0.1.0")
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return []vm.Value{m}
+	})
+	return methods.Module("0.1.0").Table
 }
 
 type DataFrame struct {
@@ -112,9 +102,7 @@ func fromCSV(path string, numbers bool) *DataFrame {
 	if err != nil {
 		panic(vm.Errorf("dataframe.from_csv: %s", err.Error()))
 	}
-	r := encodingcsv.NewReader(strings.NewReader(string(b)))
-	r.FieldsPerRecord = -1
-	grid, err := r.ReadAll()
+	grid, err := csv.Parse(string(b), ',')
 	if err != nil {
 		panic(vm.Errorf("dataframe.from_csv: %s", err.Error()))
 	}
@@ -131,25 +119,12 @@ func fromCSV(path string, numbers bool) *DataFrame {
 		for j, name := range header {
 			var v vm.Value = ""
 			if j < len(row) {
-				v = parseCell(row[j], numbers)
+				v = csv.Cell(row[j], numbers)
 			}
 			d.cols[name][i] = v
 		}
 	}
 	return d
-}
-
-func parseCell(s string, numbers bool) vm.Value {
-	if !numbers {
-		return s
-	}
-	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return i
-	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
-		return f
-	}
-	return s
 }
 
 func tableToColumn(t *vm.Table) []vm.Value {
@@ -212,27 +187,11 @@ func (d *DataFrame) dropCols(names []string) *DataFrame {
 }
 
 func (d *DataFrame) headRows(n int) *DataFrame {
-	if n > d.n {
-		n = d.n
-	}
-	if n < 0 {
-		n = 0
-	}
-	return d.pick(d.order, allRows(n))
+	return d.pick(d.order, allRows(d.n)[:native.ClampInt(n, 0, d.n)])
 }
 
 func (d *DataFrame) tailRows(n int) *DataFrame {
-	if n > d.n {
-		n = d.n
-	}
-	if n < 0 {
-		n = 0
-	}
-	rows := make([]int, n)
-	for i := range rows {
-		rows[i] = d.n - n + i
-	}
-	return d.pick(d.order, rows)
+	return d.pick(d.order, allRows(d.n)[d.n-native.ClampInt(n, 0, d.n):])
 }
 
 func (d *DataFrame) rowRecord(i int) *vm.Table {
@@ -257,13 +216,11 @@ func (d *DataFrame) floatColumn(name string) ([]float64, bool) {
 }
 
 func wrap(d *DataFrame) *vm.Table {
-	methods := vm.NewTable(0, 24)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "df:" + name, Fn: fn})
-	}
+	methods := native.NewMethods("df:")
+	set := methods.Add
 
 	set("columns", func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{stringsToTable(d.order)}
+		return []vm.Value{native.Array(d.order)}
 	})
 	set("nrows", func(_ *vm.VM, _ []vm.Value) []vm.Value { return []vm.Value{int64(d.n)} })
 	set("ncols", func(_ *vm.VM, _ []vm.Value) []vm.Value { return []vm.Value{int64(len(d.order))} })
@@ -281,7 +238,7 @@ func wrap(d *DataFrame) *vm.Table {
 	set("col", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		name := vm.StringArg("df:col", 2, args)
 		d.mustHave("df:col", name)
-		return []vm.Value{valuesToTable(d.cols[name])}
+		return []vm.Value{native.Array(d.cols[name])}
 	})
 	set("row", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		i := int(vm.IntArg("df:row", 2, args))
@@ -354,14 +311,14 @@ func wrap(d *DataFrame) *vm.Table {
 	set("to_table", func(_ *vm.VM, _ []vm.Value) []vm.Value {
 		out := vm.NewTable(0, len(d.order))
 		for _, name := range d.order {
-			out.Set(name, valuesToTable(d.cols[name]))
+			out.Set(name, native.Array(d.cols[name]))
 		}
 		return []vm.Value{out}
 	})
 
 	set("to_csv", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		text := d.toCSV()
-		if path, ok := arg(args, 2).(string); ok {
+		if path, ok := native.Arg(args, 2).(string); ok {
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 				panic(vm.Errorf("df:to_csv: %s", err.Error()))
 			}
@@ -375,14 +332,11 @@ func wrap(d *DataFrame) *vm.Table {
 		return nil
 	})
 
-	t := vm.NewTable(0, 0)
-	mt := vm.NewTable(0, 2)
-	mt.Set("__index", methods)
-	mt.Set("__tostring", &vm.GoFunc{Name: "df:__tostring", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	t, mt := methods.Object()
+	mt.Add("__tostring", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{d.render(20)}
-	}})
-	t.SetMetatable(mt)
-	return t
+	})
+	return t.Table
 }
 
 func (d *DataFrame) rename(m *vm.Table) *DataFrame {
@@ -391,6 +345,9 @@ func (d *DataFrame) rename(m *vm.Table) *DataFrame {
 		name := old
 		if nv, ok := m.Get(old).(string); ok {
 			name = nv
+		}
+		if out.has(name) {
+			panic(vm.Errorf("df:rename: two columns would be named %q", name))
 		}
 		out.order = append(out.order, name)
 		out.cols[name] = d.cols[old]
@@ -443,23 +400,29 @@ func (d *DataFrame) groupBy(groupCol string, aggs *vm.Table) *DataFrame {
 	keyCol := d.cols[groupCol]
 	var keys []vm.Value
 	groups := map[vm.Value][]int{}
+	groupOf := func(v vm.Value) vm.Value {
+		if f, ok := v.(float64); ok && math.IsNaN(f) {
+			return "\x00nan" // NaN is not equal to itself, so it would never group
+		}
+		return native.MapKey(v)
+	}
 	for i := 0; i < d.n; i++ {
-		k := keyCol[i]
+		k := groupOf(keyCol[i])
 		if _, seen := groups[k]; !seen {
-			keys = append(keys, k)
+			keys = append(keys, keyCol[i])
 		}
 		groups[k] = append(groups[k], i)
 	}
 
 	out := &DataFrame{cols: map[string][]vm.Value{}, n: len(keys)}
 	out.order = append(out.order, groupCol)
-	out.cols[groupCol] = append([]vm.Value{}, keys...)
+	out.cols[groupCol] = keys
 	for _, s := range specs {
 		out.order = append(out.order, s.out)
 		out.cols[s.out] = make([]vm.Value, len(keys))
 	}
 	for gi, key := range keys {
-		idx := groups[key]
+		idx := groups[groupOf(key)]
 		for _, s := range specs {
 			out.cols[s.out][gi] = reduce(d.cols[s.src], idx, s.agg)
 		}
@@ -480,16 +443,16 @@ func (d *DataFrame) describe() *DataFrame {
 		if !ok || len(xs) == 0 {
 			continue
 		}
-		s := sortedCopy(xs)
+		s := native.SortedCopy(xs)
 		out.order = append(out.order, name)
 		out.cols[name] = []vm.Value{
 			int64(len(xs)),
 			native.Meanf(xs),
 			native.Stddevf(xs),
 			s[0],
-			quantile(s, 0.25),
-			quantile(s, 0.5),
-			quantile(s, 0.75),
+			native.Quantile(s, 0.25),
+			native.Quantile(s, 0.5),
+			native.Quantile(s, 0.75),
 			s[len(s)-1],
 		}
 	}
@@ -497,28 +460,23 @@ func (d *DataFrame) describe() *DataFrame {
 }
 
 func (d *DataFrame) toCSV() string {
-	var sb strings.Builder
-	w := encodingcsv.NewWriter(&sb)
-	w.Write(d.order)
-	row := make([]string, len(d.order))
-	for i := 0; i < d.n; i++ {
+	grid := [][]string{d.order}
+	for i := range d.n {
+		row := make([]string, len(d.order))
 		for j, name := range d.order {
-			row[j] = vm.ToString(d.cols[name][i])
+			row[j] = csv.Text(d.cols[name][i])
 		}
-		w.Write(row)
+		grid = append(grid, row)
 	}
-	w.Flush()
-	return sb.String()
+	text, _ := csv.Stringify(grid, ',')
+	return text
 }
 
 func (d *DataFrame) render(maxRows int) string {
 	if len(d.order) == 0 {
 		return "DataFrame(empty)"
 	}
-	shown := d.n
-	if shown > maxRows {
-		shown = maxRows
-	}
+	shown := native.ClampInt(maxRows, 0, d.n)
 	widths := make([]int, len(d.order))
 	cells := make([][]string, shown+1)
 	cells[0] = append([]string{}, d.order...)
@@ -597,7 +555,7 @@ func reduce(col []vm.Value, idx []int, agg string) vm.Value {
 	case "max":
 		return native.Maxf(xs)
 	case "median":
-		return quantile(sortedCopy(xs), 0.5)
+		return native.Quantile(native.SortedCopy(xs), 0.5)
 	case "std":
 		return native.Stddevf(xs)
 	case "var":
@@ -618,40 +576,15 @@ func numeric(v vm.Value) (float64, bool) {
 	}
 }
 
-func sortedCopy(xs []float64) []float64 {
-	s := append([]float64{}, xs...)
-	sort.Float64s(s)
-	return s
-}
-
-func quantile(s []float64, q float64) float64 {
-	n := len(s)
-	if n == 1 {
-		return s[0]
-	}
-	pos := q * float64(n-1)
-	lo := int(math.Floor(pos))
-	hi := int(math.Ceil(pos))
-	if lo == hi {
-		return s[lo]
-	}
-	frac := pos - float64(lo)
-	return s[lo]*(1-frac) + s[hi]*frac
-}
-
 func compareValues(a, b vm.Value) int {
-	af, aNum := numeric(a)
-	bf, bNum := numeric(b)
+	if order, ok := native.Compare(a, b); ok {
+		return order
+	}
+	_, aNum := numeric(a)
+	_, bNum := numeric(b)
 	switch {
-	case aNum && bNum:
-		switch {
-		case af < bf:
-			return -1
-		case af > bf:
-			return 1
-		default:
-			return 0
-		}
+	case aNum && bNum: // one is NaN
+		return 0
 	case aNum:
 		return -1
 	case bNum:
@@ -667,15 +600,8 @@ func compareValues(a, b vm.Value) int {
 	}
 }
 
-func arg(args []vm.Value, i int) vm.Value {
-	if i < 1 || i > len(args) {
-		return nil
-	}
-	return args[i-1]
-}
-
 func optInt(args []vm.Value, methodArg int, dflt int) int {
-	v := arg(args, methodArg+1)
+	v := native.Arg(args, methodArg+1)
 	if i, ok := vm.ToInteger(v); ok {
 		return int(i)
 	}
@@ -683,13 +609,11 @@ func optInt(args []vm.Value, methodArg int, dflt int) int {
 }
 
 func funcArg(site string, n int, args []vm.Value) vm.Value {
-	v := arg(args, n)
-	switch v.(type) {
-	case *vm.Closure, *vm.GoFunc:
-		return v
-	default:
+	v := native.Arg(args, n)
+	if !native.IsFunction(v) {
 		panic(vm.Errorf("%s: argument #%d must be a function, got %s", site, n-1, vm.TypeName(v)))
 	}
+	return v
 }
 
 func namesArg(site string, args []vm.Value) []string {
@@ -704,20 +628,4 @@ func namesArg(site string, args []vm.Value) []string {
 		out[i-1] = s
 	}
 	return out
-}
-
-func stringsToTable(xs []string) *vm.Table {
-	t := vm.NewTable(len(xs), 0)
-	for i, s := range xs {
-		t.Set(int64(i+1), s)
-	}
-	return t
-}
-
-func valuesToTable(xs []vm.Value) *vm.Table {
-	t := vm.NewTable(len(xs), 0)
-	for i, v := range xs {
-		t.Set(int64(i+1), v)
-	}
-	return t
 }

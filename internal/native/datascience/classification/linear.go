@@ -2,20 +2,19 @@ package classification
 
 import "math"
 
-type classMapper struct {
-	neg, pos string
-	set      bool
-}
+// classMapper holds the two labels of a binary classifier: neg is the first one
+// seen, pos the second.
+type classMapper struct{ neg, pos string }
 
-func (c *classMapper) observe(label string) {
-	if !c.set {
-		c.neg = label
-		c.set = true
-		return
+func newClassMapper(labels []string) classMapper {
+	c := classMapper{neg: labels[0]}
+	for _, l := range labels {
+		if l != c.neg {
+			c.pos = l
+			break
+		}
 	}
-	if c.pos == "" && label != c.neg {
-		c.pos = label
-	}
+	return c
 }
 
 func (c *classMapper) target(label string) float64 {
@@ -26,7 +25,7 @@ func (c *classMapper) target(label string) float64 {
 }
 
 func (c *classMapper) label(positive bool) string {
-	if positive {
+	if positive && c.pos != "" {
 		return c.pos
 	}
 	return c.neg
@@ -51,9 +50,7 @@ func NewPerceptron(lr float64, epochs int) *Perceptron {
 }
 
 func (p *Perceptron) Fit(features [][]float64, labels []string) {
-	for _, l := range labels {
-		p.classes.observe(l)
-	}
+	p.classes, p.bias = newClassMapper(labels), 0
 	dims := len(features[0])
 	p.weights = make([]float64, dims)
 
@@ -107,9 +104,7 @@ func NewLogisticRegression(lr float64, epochs int) *LogisticRegression {
 }
 
 func (m *LogisticRegression) Fit(features [][]float64, labels []string) {
-	for _, l := range labels {
-		m.classes.observe(l)
-	}
+	m.classes, m.bias = newClassMapper(labels), 0
 	n := len(features)
 	dims := len(features[0])
 	m.weights = make([]float64, dims)

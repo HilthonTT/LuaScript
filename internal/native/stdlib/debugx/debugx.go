@@ -1,24 +1,18 @@
 package debugx
 
 import (
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterDebugPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "debug", debugLoader)
-}
-
-func debugLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := newDebug()
-	mod.Set("VERSION", "0.1.0")
-	return []vm.Value{mod}
+	native.Preload(v, "debug", newDebug)
 }
 
 func newDebug() *vm.Table {
-	m := vm.NewTable(0, 2)
-	methods := vm.NewTable(0, 4)
+	methods := native.NewMethods("debug:")
 
-	methods.Set("traceback", &vm.GoFunc{Name: "debug:traceback", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("traceback", func(v *vm.VM, args []vm.Value) []vm.Value {
 		msg := ""
 		if len(args) >= 1 {
 			if s, ok := args[0].(string); ok {
@@ -29,52 +23,37 @@ func newDebug() *vm.Table {
 		}
 		level := vm.OptInt("debug.traceback", 2, args, 1)
 		return []vm.Value{formatTraceback(v, msg, int(level))}
-	}})
+	})
 
-	methods.Set("getinfo", &vm.GoFunc{Name: "debug:getinfo", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("getinfo", func(v *vm.VM, args []vm.Value) []vm.Value {
 		if len(args) < 1 {
 			panic(vm.Errorf("bad argument #1 to 'debug.getinfo' (number or function expected)"))
 		}
 		switch x := args[0].(type) {
 		case int64:
-			info := frameInfo(v, int(x))
-			if info == nil {
-				return []vm.Value{nil}
-			}
-			return []vm.Value{info}
+			return frameInfo(v, int(x))
 		case float64:
-			info := frameInfo(v, int(x))
-			if info == nil {
-				return []vm.Value{nil}
-			}
-			return []vm.Value{info}
+			return frameInfo(v, int(x))
 		case *vm.Closure:
 			return []vm.Value{closureInfo(x)}
 		case *vm.GoFunc:
 			return []vm.Value{goFuncInfo(x)}
 		}
 		panic(vm.Errorf("bad argument #1 to 'debug.getinfo' (number or function expected, got %s)", vm.TypeName(args[0])))
-	}})
+	})
 
-	methods.Set("sethook", &vm.GoFunc{Name: "debug:sethook", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	methods.Add("sethook", func(_ *vm.VM, _ []vm.Value) []vm.Value {
 		return nil
-	}})
-	methods.Set("gethook", &vm.GoFunc{Name: "debug:gethook", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	})
+	methods.Add("gethook", func(_ *vm.VM, _ []vm.Value) []vm.Value {
 		return []vm.Value{nil, "", int64(0)}
-	}})
+	})
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	return methods.Module("0.1.0").Table
 }
 
 func formatTraceback(v *vm.VM, msg string, level int) string {
-	skip := level - 1
-	if skip < 0 {
-		skip = 0
-	}
-	tb := vm.FormatTraceback(v.Traceback(skip))
+	tb := vm.FormatTraceback(v.Traceback(max(level-1, 0)))
 	switch {
 	case msg == "":
 		return tb
@@ -84,26 +63,27 @@ func formatTraceback(v *vm.VM, msg string, level int) string {
 	return msg + "\n" + tb
 }
 
-func frameInfo(v *vm.VM, level int) *vm.Table {
+// frameInfo describes the function level calls up, or returns nil past the last.
+func frameInfo(v *vm.VM, level int) []vm.Value {
 	frames := v.CallFrames()
 	idx := len(frames) - level
 	if level <= 0 || idx < 0 || idx >= len(frames) {
-		return nil
+		return []vm.Value{nil}
 	}
 	t := closureInfo(frames[idx].Closure)
 	if entries := v.Traceback(level - 1); len(entries) > 0 {
 		t.Set("currentline", int64(entries[0].Line))
 	}
-	return t
+	return []vm.Value{t}
 }
 
 func closureInfo(c *vm.Closure) *vm.Table {
 	t := vm.NewTable(0, 8)
 	t.Set("what", "Lua")
-	t.Set("source", protoSource(c))
-	t.Set("short_src", protoSource(c))
+	t.Set("source", c.Proto.Source())
+	t.Set("short_src", c.Proto.Source())
 	t.Set("currentline", int64(-1))
-	t.Set("name", protoName(c))
+	t.Set("name", c.Proto.Name())
 	t.Set("namewhat", "")
 	t.Set("nparams", int64(c.Proto.NumParams))
 	t.Set("isvararg", c.Proto.IsVararg)
@@ -119,18 +99,4 @@ func goFuncInfo(g *vm.GoFunc) *vm.Table {
 	t.Set("name", g.Name)
 	t.Set("namewhat", "")
 	return t
-}
-
-func protoSource(c *vm.Closure) string {
-	if c == nil || c.Proto == nil {
-		return "[?]"
-	}
-	return c.Proto.Source()
-}
-
-func protoName(c *vm.Closure) string {
-	if c == nil || c.Proto == nil {
-		return ""
-	}
-	return c.Proto.Name()
 }

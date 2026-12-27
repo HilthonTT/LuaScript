@@ -2,8 +2,11 @@ package pkgmanager
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -36,7 +39,6 @@ func (e *Env) Add(specStr, name string) error {
 	if err := validName(name); err != nil {
 		return err
 	}
-
 	manifest, _, err := LoadManifest(e.manifestPath())
 	if err != nil {
 		return err
@@ -46,26 +48,24 @@ func (e *Env) Add(specStr, name string) error {
 		return err
 	}
 
-	commit, err := e.fetchInto(spec, name)
+	entry, err := e.fetch(spec, name, "")
 	if err != nil {
 		return err
 	}
-
 	manifest.Dependencies[name] = spec.String()
-	lock.Packages[name] = LockEntry{
-		Source: spec.Source,
-		Ref:    spec.Ref,
-		URL:    spec.CloneURL(),
-		Commit: commit,
+	lock.Packages[name] = entry
+	if err := e.save(manifest, lock); err != nil {
+		return err
 	}
+	e.log("added %s as '%s' (%s)", spec.String(), name, shortCommit(entry.Commit))
+	return nil
+}
+
+func (e *Env) save(manifest *Manifest, lock *Lock) error {
 	if err := manifest.Save(e.manifestPath()); err != nil {
 		return err
 	}
-	if err := lock.Save(e.lockPath()); err != nil {
-		return err
-	}
-	e.log("added %s as '%s' (%s)", spec.String(), name, shortCommit(commit))
-	return nil
+	return lock.Save(e.lockPath())
 }
 
 func (e *Env) Install() error {
@@ -81,7 +81,7 @@ func (e *Env) Install() error {
 		return err
 	}
 
-	for _, name := range sortedKeys(manifest.Dependencies) {
+	for _, name := range slices.Sorted(maps.Keys(manifest.Dependencies)) {
 		spec, err := ParseSpec(manifest.Dependencies[name])
 		if err != nil {
 			return fmt.Errorf("dependency %q: %w", name, err)
@@ -90,38 +90,28 @@ func (e *Env) Install() error {
 			return err
 		}
 
-		if _, statErr := os.Stat(e.moduleDir(name)); statErr == nil {
+		// The lock pins what the manifest asked for when it was written. Once
+		// the manifest names another source or ref, the pin no longer applies.
+		locked, ok := lock.Packages[name]
+		changed := ok && !locked.pins(spec)
+		if _, statErr := os.Stat(e.moduleDir(name)); statErr == nil && !changed {
 			e.log("up to date: %s", name)
 			continue
 		}
-
-		fetchSpec := spec
-		lockedCommit := ""
-		if locked, ok := lock.Packages[name]; ok && locked.Commit != "" {
-			fetchSpec = Spec{Source: spec.Source, Ref: locked.Commit}
-			lockedCommit = locked.Commit
+		if changed {
+			locked = LockEntry{}
 		}
 
-		commit, err := e.fetchInto(fetchSpec, name)
+		entry, err := e.fetch(spec, name, locked.Commit)
 		if err != nil {
 			return err
 		}
-		// The lock file pins an exact commit. If the fetch resolved to
-		// anything else (e.g. upstream created a branch named after the
-		// pinned SHA), refuse it rather than silently re-pinning the lock
-		// to whatever the remote served.
-		if lockedCommit != "" && commit != lockedCommit {
-			_ = os.RemoveAll(e.moduleDir(name))
-			return fmt.Errorf("dependency %q: fetched commit %s does not match locked commit %s",
-				name, shortCommit(commit), shortCommit(lockedCommit))
+		lock.Packages[name] = entry
+		// Saved each time, so that a later failure does not unpin this one.
+		if err := lock.Save(e.lockPath()); err != nil {
+			return err
 		}
-		lock.Packages[name] = LockEntry{
-			Source: spec.Source,
-			Ref:    spec.Ref,
-			URL:    spec.CloneURL(),
-			Commit: commit,
-		}
-		e.log("installed %s (%s)", name, shortCommit(commit))
+		e.log("installed %s (%s)", name, shortCommit(entry.Commit))
 	}
 	return lock.Save(e.lockPath())
 }
@@ -145,34 +135,63 @@ func (e *Env) Remove(name string) error {
 	delete(manifest.Dependencies, name)
 	delete(lock.Packages, name)
 
-	if err := manifest.Save(e.manifestPath()); err != nil {
-		return err
-	}
-	if err := lock.Save(e.lockPath()); err != nil {
+	if err := e.save(manifest, lock); err != nil {
 		return err
 	}
 	e.log("removed %s", name)
 	return nil
 }
 
-func (e *Env) fetchInto(spec Spec, name string) (string, error) {
-	dest := e.moduleDir(name)
-	if err := os.MkdirAll(filepath.Join(e.Root, ModulesDir), 0o755); err != nil {
-		return "", err
+// fetch downloads spec, at the commit locked if there is one, and only then
+// replaces the installed copy, so a failure leaves that untouched.
+func (e *Env) fetch(spec Spec, name, locked string) (LockEntry, error) {
+	fail := func(err error) (LockEntry, error) { return LockEntry{}, err }
+	modules := filepath.Join(e.Root, ModulesDir)
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		return fail(err)
 	}
-	if err := os.RemoveAll(dest); err != nil {
-		return "", fmt.Errorf("clearing %s: %w", dest, err)
+	tmp, err := os.MkdirTemp(modules, ".fetch-*")
+	if err != nil {
+		return fail(err)
 	}
-	e.log("fetching %s ...", spec.String())
-	return e.Fetcher.Fetch(spec, dest)
+	defer os.RemoveAll(tmp)
+
+	from := spec
+	if locked != "" {
+		from.Ref = locked
+	}
+	e.log("fetching %s ...", from.String())
+	checkout := filepath.Join(tmp, name)
+	commit, err := e.Fetcher.Fetch(from, checkout)
+	if err != nil {
+		return fail(err)
+	}
+	// The lock file pins an exact commit. If the fetch resolved to anything
+	// else (e.g. upstream created a branch named after the pinned SHA), refuse
+	// it rather than silently re-pinning the lock to what the remote served.
+	if locked != "" && commit != locked {
+		return fail(fmt.Errorf("dependency %q: fetched commit %s does not match locked commit %s",
+			name, shortCommit(commit), shortCommit(locked)))
+	}
+	if err := os.RemoveAll(e.moduleDir(name)); err != nil {
+		return fail(fmt.Errorf("clearing %s: %w", e.moduleDir(name), err))
+	}
+	if err := os.Rename(checkout, e.moduleDir(name)); err != nil {
+		return fail(err)
+	}
+	return LockEntry{Source: spec.Source, Ref: spec.Ref, URL: spec.CloneURL(), Commit: commit}, nil
 }
 
+var nameRe = regexp.MustCompile(`^[\pL\pN_][\pL\pN._-]*$`)
+
+// validName accepts names that are one path segment on every system: no
+// separators, no drive or stream colon, and no trailing dot, which Windows
+// drops.
 func validName(name string) error {
 	if name == "" {
 		return fmt.Errorf("empty package name")
 	}
-	if name == "." || name == ".." ||
-		strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+	if !nameRe.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") {
 		return fmt.Errorf("invalid package name %q: must be a single path segment", name)
 	}
 	return nil

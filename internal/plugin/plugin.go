@@ -6,19 +6,19 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterPluginPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "plugin", pluginLoader)
+	native.Preload(v, "plugin", newModule)
 }
 
-func pluginLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	m := vm.NewTable(0, 5)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		m.Set(name, &vm.GoFunc{Name: "plugin." + name, Fn: fn})
-	}
+func newModule() *vm.Table {
+	m := native.NewMethods("plugin.")
+	set := m.Add
 
 	m.Set("supported", pluginSupported)
 	set("unsupported_reason", func(_ *vm.VM, _ []vm.Value) []vm.Value {
@@ -36,27 +36,22 @@ func pluginLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 		name := vm.StringArg("plugin.generate", 1, args)
 		s := parseSpec(vm.TableArg("plugin.generate", 2, args))
 
+		native.Must("plugin.generate", validateName(name))
 		so, err := buildPlugin(name, s)
-		if err != nil {
-			panic(vm.Errorf("plugin.generate: %v", err))
-		}
+		native.Must("plugin.generate", err)
 		lp, err := openPlugin(so)
-		if err != nil {
-			panic(vm.Errorf("plugin.generate: %v", err))
-		}
+		native.Must("plugin.generate", err)
 		return []vm.Value{wrapPlugin(lp)}
 	})
 
 	set("open", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		path := vm.StringArg("plugin.open", 1, args)
 		lp, err := openPlugin(path)
-		if err != nil {
-			panic(vm.Errorf("plugin.open: %v", err))
-		}
+		native.Must("plugin.open", err)
 		return []vm.Value{wrapPlugin(lp)}
 	})
 
-	return []vm.Value{m}
+	return m.Table
 }
 
 func parseSpec(t *vm.Table) *spec {
@@ -164,13 +159,22 @@ func wrapPlugin(lp *loadedPlugin) *vm.Table {
 	return t
 }
 
+// fallbackDir serves users without a cache directory. It is made fresh, for this
+// process: anyone could have put a plugin.so at a fixed path in the shared
+// temporary directory.
+var fallbackDir = sync.OnceValue(func() string {
+	dir, err := os.MkdirTemp("", "luascript-cache-")
+	native.Must("plugin.dir", err)
+	return dir
+})
+
 func pluginDir() string {
 	if d := os.Getenv("LUASCRIPT_PLUGIN_DIR"); d != "" {
 		return d
 	}
 	base, err := os.UserCacheDir()
 	if err != nil {
-		return filepath.Join(os.TempDir(), "luascript", "plugins")
+		base = fallbackDir()
 	}
 	return filepath.Join(base, "luascript", "plugins")
 }

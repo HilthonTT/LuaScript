@@ -3,104 +3,79 @@ package luaml
 import (
 	"os"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/native/datascience/ml"
 	"github.com/hilthontt/luascript/v3/internal/native/datascience/ml/training"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterMLPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "ml", mlLoader)
+	native.Preload(v, "ml", newModule)
 }
 
-func mlLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	m := vm.NewTable(0, 4)
+func newModule() *vm.Table {
+	m := native.NewMethods("ml.")
 	m.Set("VERSION", "0.1.0")
 
-	m.Set("new", &vm.GoFunc{Name: "ml.new", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		cfg := parseConfig("ml.new", vm.TableArg("ml.new", 1, args))
-		return []vm.Value{wrapNet(ml.NewNeural(cfg))}
-	}})
-
-	m.Set("load", &vm.GoFunc{Name: "ml.load", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		blob := vm.StringArg("ml.load", 1, args)
-		n, err := ml.Unmarshal([]byte(blob))
-		if err != nil {
-			panic(vm.Errorf("ml.load: %s", err.Error()))
-		}
-		return []vm.Value{wrapNet(n)}
-	}})
-
-	m.Set("load_file", &vm.GoFunc{Name: "ml.load_file", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		path := vm.StringArg("ml.load_file", 1, args)
-		blob, err := os.ReadFile(path)
-		if err != nil {
-			panic(vm.Errorf("ml.load_file: %s", err.Error()))
-		}
+	load := func(site string, blob []byte) []vm.Value {
 		n, err := ml.Unmarshal(blob)
-		if err != nil {
-			panic(vm.Errorf("ml.load_file: %s", err.Error()))
-		}
+		native.Must(site, err)
 		return []vm.Value{wrapNet(n)}
-	}})
-
-	return []vm.Value{m}
+	}
+	m.Add("new", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{wrapNet(ml.NewNeural(parseConfig("ml.new", vm.TableArg("ml.new", 1, args))))}
+	})
+	m.Add("load", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return load("ml.load", []byte(vm.StringArg("ml.load", 1, args)))
+	})
+	m.Add("load_file", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		blob, err := os.ReadFile(vm.StringArg("ml.load_file", 1, args))
+		native.Must("ml.load_file", err)
+		return load("ml.load_file", blob)
+	})
+	return m.Table
 }
 
 func wrapNet(n *ml.Neural) *vm.Table {
-	methods := vm.NewTable(0, 8)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "ml.net:" + name, Fn: fn})
+	methods := native.NewMethods("ml.net:")
+	marshal := func(site string) []byte {
+		b, err := n.Marshal()
+		native.Must(site, err)
+		return b
 	}
 
-	set("predict", func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("predict", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		input := floatArray("net:predict", vm.TableArg("net:predict", 2, args))
 		if len(input) != n.Config.Inputs {
 			panic(vm.Errorf("net:predict: expected %d inputs, got %d", n.Config.Inputs, len(input)))
 		}
-		return []vm.Value{floatSliceToTable(n.Predict(input))}
+		return []vm.Value{native.Array(n.Predict(input))}
 	})
-
-	set("train", func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("train", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		trainNet(n, vm.TableArg("net:train", 2, args))
 		return []vm.Value{args[0]}
 	})
-
-	set("num_weights", func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(n.NumWeights())}
-	})
-
-	set("weights", func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{weights3DToTable(n.Weights())}
-	})
-
-	set("marshal", func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		b, err := n.Marshal()
-		if err != nil {
-			panic(vm.Errorf("net:marshal: %s", err.Error()))
+	methods.Add("num_weights", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{int64(n.NumWeights())} })
+	methods.Add("weights", func(*vm.VM, []vm.Value) []vm.Value {
+		var layers []*vm.Table
+		for _, layer := range n.Weights() {
+			var neurons []*vm.Table
+			for _, inputs := range layer {
+				neurons = append(neurons, native.Array(inputs))
+			}
+			layers = append(layers, native.Array(neurons))
 		}
-		return []vm.Value{string(b)}
+		return []vm.Value{native.Array(layers)}
 	})
-
-	set("save", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		path := vm.StringArg("net:save", 2, args)
-		b, err := n.Marshal()
-		if err != nil {
-			panic(vm.Errorf("net:save: %s", err.Error()))
-		}
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			panic(vm.Errorf("net:save: %s", err.Error()))
-		}
+	methods.Add("marshal", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{string(marshal("net:marshal"))} })
+	methods.Add("save", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		native.Must("net:save", os.WriteFile(vm.StringArg("net:save", 2, args), marshal("net:save"), 0o644))
 		return nil
 	})
 
-	t := vm.NewTable(0, 0)
-	mt := vm.NewTable(0, 2)
-	mt.Set("__index", methods)
-	mt.Set("__tostring", &vm.GoFunc{Name: "ml.net:__tostring", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{n.String()}
-	}})
-	t.SetMetatable(mt)
-	return t
+	t, mt := methods.Object()
+	mt.Add("__tostring", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{n.String()} })
+	return t.Table
 }
 
 func trainNet(n *ml.Neural, opts *vm.Table) {
@@ -137,7 +112,7 @@ func trainNet(n *ml.Neural, opts *vm.Table) {
 
 	solver := parseSolver(opts.Get("solver"))
 
-	var trainer training.Trainer
+	trainer := training.NewTrainer(solver, verbosity)
 	if bt, ok := tableField(opts, "batch"); ok {
 		size := int(intField("net:train.batch", bt, "size", 16))
 		parallelism := int(intField("net:train.batch", bt, "parallelism", 1))
@@ -148,8 +123,6 @@ func trainNet(n *ml.Neural, opts *vm.Table) {
 			panic(vm.Errorf("net:train.batch: 'parallelism' must be a positive integer, got %d", parallelism))
 		}
 		trainer = training.NewBatchTrainer(solver, verbosity, size, parallelism)
-	} else {
-		trainer = training.NewTrainer(solver, verbosity)
 	}
 
 	trainer.Train(n, data, validation, iterations)
@@ -325,26 +298,6 @@ func intArray(site string, t *vm.Table) []int {
 		out[i-1] = int(v)
 	}
 	return out
-}
-
-func floatSliceToTable(xs []float64) *vm.Table {
-	t := vm.NewTable(len(xs), 0)
-	for i, x := range xs {
-		t.Set(int64(i+1), x)
-	}
-	return t
-}
-
-func weights3DToTable(w [][][]float64) *vm.Table {
-	layers := vm.NewTable(len(w), 0)
-	for i, layer := range w {
-		lt := vm.NewTable(len(layer), 0)
-		for j, neuron := range layer {
-			lt.Set(int64(j+1), floatSliceToTable(neuron))
-		}
-		layers.Set(int64(i+1), lt)
-	}
-	return layers
 }
 
 func intField(site string, t *vm.Table, key string, dflt int64) int64 {

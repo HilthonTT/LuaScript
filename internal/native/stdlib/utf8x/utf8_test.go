@@ -100,3 +100,17 @@ func TestLenAndCodepoint(t *testing.T) {
 		t.Errorf("utf8.codepoint = %v, want 0xE9", got)
 	}
 }
+
+func TestNilOptionalArguments(t *testing.T) {
+	v := runUTF8(t, `
+		local utf8 = require("utf8")
+		n = utf8.len("héy", nil, nil)
+		c = utf8.codepoint("héy", nil)
+		o = utf8.offset("héy", 3, nil)
+	`)
+	for name, want := range map[string]int64{"n": 3, "c": 'h', "o": 4} {
+		if got := v.Globals.Get(name); !vm.Equal(got, want) {
+			t.Errorf("%s = %v, want %d", name, got, want)
+		}
+	}
+}

@@ -1,109 +1,92 @@
 package sort
 
 import (
+	"slices"
+	stdsort "sort"
+
 	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterSortPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "sort", sortLoader)
-}
-
-func sortLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := newSort()
-	mod.Set("VERSION", "0.1.0")
-	return []vm.Value{mod}
+	native.Preload(v, "sort", newSort)
 }
 
 func newSort() *vm.Table {
-	m := vm.NewTable(0, 2)
-	methods := vm.NewTable(0, 4)
+	methods := native.NewMethods("sort:")
 
-	methods.Set("quicksort", &vm.GoFunc{Name: "sort:quicksort", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		t := vm.TableArg("sort.quicksort", 1, args)
-		return []vm.Value{sortDispatch(t, "sort.quicksort", Quicksort[int64], Quicksort[float64], Quicksort[string])}
-	}})
+	for name, algorithm := range map[string]func([]vm.Value){
+		"quicksort": quicksort, "bubble": bubble, "circle": circle, "simple": simple,
+	} {
+		site := "sort." + name
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return sortArray(site, vm.TableArg(site, 1, args), algorithm)
+		})
+	}
 
-	methods.Set("bubble", &vm.GoFunc{Name: "sort:bubble", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		t := vm.TableArg("sort.bubble", 1, args)
-		return []vm.Value{sortDispatch(t, "sort.bubble", Bubble[int64], Bubble[float64], Bubble[string])}
-	}})
-
-	methods.Set("circle", &vm.GoFunc{Name: "sort:circle", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		t := vm.TableArg("sort.circle", 1, args)
-		return []vm.Value{sortDispatch(t, "sort.circle", Circle[int64], Circle[float64], Circle[string])}
-	}})
-
-	methods.Set("simple", &vm.GoFunc{Name: "sort:simple", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		t := vm.TableArg("sort.simple", 1, args)
-		return []vm.Value{sortDispatch(t, "sort.simple", Simple[int64], Simple[float64], Simple[string])}
-	}})
-
-	methods.Set("sort", &vm.GoFunc{Name: "sort:sort", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
-		t := vm.TableArg("sort.sort", 1, args)
-		if len(args) >= 2 && args[1] != nil {
-			cmpSortInPlace(v, t, args[1], "sort.sort", false)
+	// sort and stable take an optional comparator.
+	addSort := func(name string, sort func([]vm.Value), sortBy func(any, func(i, j int) bool)) {
+		site := "sort." + name
+		methods.Add(name, func(v *vm.VM, args []vm.Value) []vm.Value {
+			t := vm.TableArg(site, 1, args)
+			if len(args) < 2 || args[1] == nil {
+				return sortArray(site, t, sort)
+			}
+			cmp := native.FuncArg(site, 2, args)
+			snap := make([]vm.Value, t.Len())
+			for i := range snap {
+				snap[i] = t.Get(int64(i + 1))
+			}
+			sortBy(snap, func(i, j int) bool { return callLess(v, cmp, snap[i], snap[j]) })
+			native.WriteBack(t, snap)
 			return []vm.Value{t}
-		}
-		return []vm.Value{sortDispatch(t, "sort.sort", Quicksort[int64], Quicksort[float64], Quicksort[string])}
-	}})
+		})
+	}
+	addSort("sort", func(a []vm.Value) { slices.SortFunc(a, compare) }, stdsort.Slice)
+	addSort("stable", func(a []vm.Value) { slices.SortStableFunc(a, compare) }, stdsort.SliceStable)
 
-	methods.Set("stable", &vm.GoFunc{Name: "sort:stable", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
-		t := vm.TableArg("sort.stable", 1, args)
-		if len(args) >= 2 && args[1] != nil {
-			cmpSortInPlace(v, t, args[1], "sort.stable", true)
-			return []vm.Value{t}
-		}
-		stableDefault(t)
-		return []vm.Value{t}
-	}})
-
-	methods.Set("reverse", &vm.GoFunc{Name: "sort:reverse", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("reverse", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		t := vm.TableArg("sort.reverse", 1, args)
-		n := t.Len()
-		for i, j := int64(1), n; i < j; i, j = i+1, j-1 {
+		for i, j := int64(1), t.Len(); i < j; i, j = i+1, j-1 {
 			a, b := t.Get(i), t.Get(j)
 			t.Set(i, b)
 			t.Set(j, a)
 		}
 		return []vm.Value{t}
-	}})
+	})
 
-	methods.Set("is_sorted", &vm.GoFunc{Name: "sort:is_sorted", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("is_sorted", func(v *vm.VM, args []vm.Value) []vm.Value {
 		t := vm.TableArg("sort.is_sorted", 1, args)
-		if len(args) >= 2 && args[1] != nil {
-			return []vm.Value{cmpIsSorted(v, t, args[1], "sort.is_sorted")}
+		less := func(a, b vm.Value) bool {
+			order, ok := native.Compare(a, b)
+			if !ok {
+				panic(vm.Errorf("sort.is_sorted: cannot compare %s with %s", vm.TypeName(b), vm.TypeName(a)))
+			}
+			return order < 0
 		}
-		return []vm.Value{defaultIsSorted(t)}
-	}})
+		if len(args) >= 2 && args[1] != nil {
+			cmp := native.FuncArg("sort.is_sorted", 2, args)
+			less = func(a, b vm.Value) bool { return callLess(v, cmp, a, b) }
+		}
+		for i := int64(2); i <= t.Len(); i++ {
+			if less(t.Get(i), t.Get(i-1)) {
+				return []vm.Value{false}
+			}
+		}
+		return []vm.Value{true}
+	})
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-
-	return m
+	return methods.Module("0.1.0").Table
 }
 
-func sortDispatch(
-	t *vm.Table,
-	site string,
-	intSort func([]int64) []int64,
-	floatSort func([]float64) []float64,
-	stringSort func([]string) []string,
-) *vm.Table {
-	arr, err := native.ExtractArray(t)
-	if err != nil {
-		panic(vm.Errorf("%s: %s", site, err.Error()))
-	}
+func sortArray(site string, t *vm.Table, sort func([]vm.Value)) []vm.Value {
+	a := native.SortableArray(site, t)
+	sort(a)
+	native.WriteBack(t, a)
+	return []vm.Value{t}
+}
 
-	switch a := arr.(type) {
-	case []int64:
-		native.WriteBack(t, intSort(a))
-	case []float64:
-		native.WriteBack(t, floatSort(a))
-	case []string:
-		native.WriteBack(t, stringSort(a))
-	}
-
-	return t
+func callLess(v *vm.VM, cmp, a, b vm.Value) bool {
+	r := v.CallValue(cmp, []vm.Value{a, b}, 1)
+	return len(r) > 0 && vm.IsTruthy(r[0])
 }

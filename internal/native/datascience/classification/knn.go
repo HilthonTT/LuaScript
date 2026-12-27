@@ -1,8 +1,9 @@
 package classification
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 )
 
 type KNN struct {
@@ -33,12 +34,10 @@ func (m *KNN) Predict(x []float64) string {
 	for i := range m.features {
 		neighbors[i] = neighbor{dist: euclidean(x, m.features[i]), label: m.labels[i]}
 	}
-	sort.Slice(neighbors, func(a, b int) bool {
-		return neighbors[a].dist < neighbors[b].dist
-	})
+	// Stable, so equal distances always choose the same neighbours.
+	slices.SortStableFunc(neighbors, func(a, b neighbor) int { return cmp.Compare(a.dist, b.dist) })
 
 	k := min(m.k, len(neighbors))
-
 	votes := make(map[string]int)
 	weight := make(map[string]float64)
 	for i := range k {
@@ -49,7 +48,8 @@ func (m *KNN) Predict(x []float64) string {
 	best := ""
 	bestVotes := -1
 	bestWeight := -1.0
-	for label, count := range votes {
+	for _, n := range neighbors[:k] { // nearest first, which settles a full tie
+		label, count := n.label, votes[n.label]
 		if count > bestVotes || (count == bestVotes && weight[label] > bestWeight) {
 			best = label
 			bestVotes = count

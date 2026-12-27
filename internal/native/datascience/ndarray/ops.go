@@ -1,7 +1,7 @@
 package ndarray
 
 import (
-	"math"
+	"slices"
 
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
@@ -35,7 +35,7 @@ func ewise(site string, a, b *ndarray, op func(x, y float64) float64) *ndarray {
 }
 
 func (a *ndarray) unary(f func(float64) float64) *ndarray {
-	r := &ndarray{data: make([]float64, len(a.data)), shape: append([]int(nil), a.shape...)}
+	r := &ndarray{data: make([]float64, len(a.data)), shape: slices.Clone(a.shape)}
 	for i, x := range a.data {
 		r.data[i] = f(x)
 	}
@@ -81,68 +81,6 @@ func (a *ndarray) alongAxis(site string, axis int, reducer func([]float64) float
 	return r
 }
 
-func (a *ndarray) reduceAll(reducer func([]float64) float64) float64 {
-	return reducer(a.data)
-}
-
-func sumf(xs []float64) float64 {
-	s := 0.0
-	for _, x := range xs {
-		s += x
-	}
-	return s
-}
-func meanf(xs []float64) float64 {
-	if len(xs) == 0 {
-		return math.NaN()
-	}
-	return sumf(xs) / float64(len(xs))
-}
-func prodf(xs []float64) float64 {
-	p := 1.0
-	for _, x := range xs {
-		p *= x
-	}
-	return p
-}
-func maxf(xs []float64) float64 {
-	if len(xs) == 0 {
-		return math.NaN()
-	}
-	m := xs[0]
-	for _, x := range xs[1:] {
-		if x > m {
-			m = x
-		}
-	}
-	return m
-}
-func minf(xs []float64) float64 {
-	if len(xs) == 0 {
-		return math.NaN()
-	}
-	m := xs[0]
-	for _, x := range xs[1:] {
-		if x < m {
-			m = x
-		}
-	}
-	return m
-}
-func varf(xs []float64) float64 {
-	if len(xs) == 0 {
-		return math.NaN()
-	}
-	m := meanf(xs)
-	s := 0.0
-	for _, x := range xs {
-		d := x - m
-		s += d * d
-	}
-	return s / float64(len(xs))
-}
-func stdf(xs []float64) float64 { return math.Sqrt(varf(xs)) }
-
 func (a *ndarray) reshape(site string, shape []int) *ndarray {
 	total := 1
 	infer := -1
@@ -159,7 +97,7 @@ func (a *ndarray) reshape(site string, shape []int) *ndarray {
 		}
 		total *= d
 	}
-	shape = append([]int(nil), shape...)
+	shape = slices.Clone(shape)
 	if infer >= 0 {
 		if total == 0 || a.size()%total != 0 {
 			panic(vm.Errorf("%s: cannot infer dimension for size %d", site, a.size()))

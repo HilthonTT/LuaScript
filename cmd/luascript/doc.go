@@ -9,28 +9,26 @@ import (
 	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/docs"
+	"github.com/hilthontt/luascript/v3/internal/native"
+	"github.com/hilthontt/luascript/v3/internal/testrunner"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func runDoc(argv []string) int {
 	fs := flag.NewFlagSet("doc", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	search := fs.String("k", "", "search topic names, signatures and summaries (apropos)")
 	all := fs.Bool("all", false, "print every page")
 	list := fs.Bool("list", false, "print topic names only, one per line")
 	audit := fs.Bool("audit", false, "compare the docs against the live runtime and report gaps")
 	width := fs.Int("width", 0, "line width (default 80, or $COLUMNS)")
 	noColor := fs.Bool("no-color", false, "disable ANSI styling")
-	if err := fs.Parse(argv); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, argv); !ok {
+		return code
 	}
 
 	opts := docs.Options{
 		Width: resolveWidth(*width),
-		Color: !*noColor && colorAllowed(os.Stdout),
+		Color: !*noColor && testrunner.ColorAuto(os.Stdout),
 	}
 	out := os.Stdout
 
@@ -96,30 +94,18 @@ func resolveWidth(flagWidth int) int {
 	return 80
 }
 
-func colorAllowed(f *os.File) bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
-}
-
 func runDocAudit(out *os.File) int {
 	undocumented, missing := auditDocs()
 
-	if len(undocumented) > 0 {
-		fmt.Fprintf(out, "undocumented (present at runtime, absent from internal/docs):\n")
-		for _, name := range undocumented {
-			fmt.Fprintf(out, "  %s\n", name)
-		}
-	}
-	if len(missing) > 0 {
-		fmt.Fprintf(out, "stale (documented, absent at runtime):\n")
-		for _, name := range missing {
-			fmt.Fprintf(out, "  %s\n", name)
+	for _, gap := range []struct {
+		title string
+		names []string
+	}{
+		{"undocumented (present at runtime, absent from internal/docs):", undocumented},
+		{"stale (documented, absent at runtime):", missing},
+	} {
+		if len(gap.names) > 0 {
+			fmt.Fprintf(out, "%s\n  %s\n", gap.title, strings.Join(gap.names, "\n  "))
 		}
 	}
 	if len(undocumented) == 0 && len(missing) == 0 {
@@ -239,16 +225,11 @@ func loadGlobalMembers(name string) (map[string]bool, bool) {
 func tableMembers(t *vm.Table) map[string]bool {
 	members := map[string]bool{}
 	collect := func(tb *vm.Table) {
-		var k vm.Value
-		for {
-			k, _ = tb.Next(k)
-			if k == nil {
-				return
-			}
+		native.Each(tb, func(k, _ vm.Value) {
 			if s, ok := k.(string); ok && !strings.HasPrefix(s, "\x00") {
 				members[s] = true
 			}
-		}
+		})
 	}
 	collect(t)
 	if mt := t.Metatable(); mt != nil {

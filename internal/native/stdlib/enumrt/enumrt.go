@@ -3,6 +3,7 @@ package enumrt
 import (
 	"strings"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
@@ -11,14 +12,8 @@ const freezeGlobalName = "__enum_freeze"
 const adtGlobalName = "__enum_adt"
 
 func RegisterEnumRT(v *vm.VM) {
-	v.SetGlobal(freezeGlobalName, &vm.GoFunc{
-		Name: freezeGlobalName,
-		Fn:   freezeEnum,
-	})
-	v.SetGlobal(adtGlobalName, &vm.GoFunc{
-		Name: adtGlobalName,
-		Fn:   defineADT,
-	})
+	v.SetGlobal(freezeGlobalName, &vm.GoFunc{Name: freezeGlobalName, Fn: freezeEnum})
+	v.SetGlobal(adtGlobalName, &vm.GoFunc{Name: adtGlobalName, Fn: defineADT})
 }
 
 func freezeEnum(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -49,13 +44,7 @@ func defineADT(_ *vm.VM, args []vm.Value) []vm.Value {
 	arities := vm.TableArg(adtGlobalName, 2, args)
 
 	ns := vm.NewTable(0, 0)
-	var key vm.Value
-	for {
-		k, v := arities.Next(key)
-		if k == nil {
-			break
-		}
-		key = k
+	native.Each(arities, func(k, v vm.Value) {
 		variant, _ := k.(string)
 		arity, _ := v.(int64)
 		if arity <= 0 {
@@ -63,7 +52,7 @@ func defineADT(_ *vm.VM, args []vm.Value) []vm.Value {
 		} else {
 			ns.Set(variant, makeVariantConstructor(name, variant, int(arity)))
 		}
-	}
+	})
 
 	return []vm.Value{freeze(name, ns)}
 }
@@ -74,10 +63,7 @@ func instanceMetatable(enum, variant string) *vm.Table {
 	mt.Set("__tostring", &vm.GoFunc{
 		Name: enum + "." + variant + ".__tostring",
 		Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
-			var self *vm.Table
-			if len(a) > 0 {
-				self, _ = a[0].(*vm.Table)
-			}
+			self, _ := native.Arg(a, 1).(*vm.Table)
 			var b strings.Builder
 			b.WriteString(enum)
 			b.WriteString(".")
@@ -110,6 +96,7 @@ func makeSingleton(enum, variant string) *vm.Table {
 }
 
 func makeVariantConstructor(enum, variant string, arity int) *vm.GoFunc {
+	mt := instanceMetatable(enum, variant)
 	return &vm.GoFunc{
 		Name: enum + "." + variant,
 		Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -120,7 +107,7 @@ func makeVariantConstructor(enum, variant string, arity int) *vm.GoFunc {
 					inst.Set(int64(i+1), args[i])
 				}
 			}
-			inst.SetMetatable(instanceMetatable(enum, variant))
+			inst.SetMetatable(mt)
 			return []vm.Value{inst}
 		},
 	}

@@ -6,105 +6,98 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterCSVPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "csv", csvLoader)
+	native.Preload(v, "csv", newCSV)
 }
 
-func csvLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	m := vm.NewTable(0, 4)
-	methods := vm.NewTable(0, 4)
+func newCSV() *vm.Table {
+	methods := native.NewMethods("csv:")
 
-	methods.Set("parse", &vm.GoFunc{Name: "csv:parse", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		text := vm.StringArg("csv.parse", 1, args)
-		o := readOpts(args, 2)
-		grid, err := parse(text, o.delim)
-		if err != nil {
-			panic(vm.Errorf("csv.parse: %s", err.Error()))
-		}
+	decode := func(site, text string, o options) []vm.Value {
+		grid, err := Parse(text, o.delim)
+		native.Must(site, err)
 		return []vm.Value{gridToTable(grid, o)}
-	}})
+	}
+	encode := func(site string, data *vm.Table, o options) string {
+		text, err := Stringify(tableToGrid(site, data, o), o.delim)
+		native.Must(site, err)
+		return text
+	}
 
-	methods.Set("stringify", &vm.GoFunc{Name: "csv:stringify", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.TableArg("csv.stringify", 1, args)
-		o := readOpts(args, 2)
-		grid := tableToGrid("csv.stringify", data, o)
-		text, err := stringify(grid, o.delim)
-		if err != nil {
-			panic(vm.Errorf("csv.stringify: %s", err.Error()))
-		}
-		return []vm.Value{text}
-	}})
-
-	methods.Set("read", &vm.GoFunc{Name: "csv:read", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("parse", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return decode("csv.parse", vm.StringArg("csv.parse", 1, args), readOpts(args, 2))
+	})
+	methods.Add("stringify", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{encode("csv.stringify", vm.TableArg("csv.stringify", 1, args), readOpts(args, 2))}
+	})
+	methods.Add("read", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		path := vm.StringArg("csv.read", 1, args)
 		o := readOpts(args, 2)
 		b, err := os.ReadFile(path)
-		if err != nil {
-			panic(vm.Errorf("csv.read: %s", err.Error()))
-		}
-		grid, err := parse(string(b), o.delim)
-		if err != nil {
-			panic(vm.Errorf("csv.read: %s", err.Error()))
-		}
-		return []vm.Value{gridToTable(grid, o)}
-	}})
-
-	methods.Set("write", &vm.GoFunc{Name: "csv:write", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+		native.Must("csv.read", err)
+		return decode("csv.read", string(b), o)
+	})
+	methods.Add("write", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		path := vm.StringArg("csv.write", 1, args)
-		data := vm.TableArg("csv.write", 2, args)
-		o := readOpts(args, 3)
-		grid := tableToGrid("csv.write", data, o)
-		text, err := stringify(grid, o.delim)
-		if err != nil {
-			panic(vm.Errorf("csv.write: %s", err.Error()))
-		}
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			panic(vm.Errorf("csv.write: %s", err.Error()))
-		}
+		text := encode("csv.write", vm.TableArg("csv.write", 2, args), readOpts(args, 3))
+		native.Must("csv.write", os.WriteFile(path, []byte(text), 0o644))
 		return nil
-	}})
-
-	m.Set("VERSION", "0.1.0")
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return []vm.Value{m}
+	})
+	return methods.Module("0.1.0").Table
 }
 
-func parse(text string, delim rune) ([][]string, error) {
-	r := encodingcsv.NewReader(strings.NewReader(text))
+// Parse splits CSV text into rows, which may differ in length. The byte order
+// mark spreadsheets write is not part of the first header.
+func Parse(text string, delim rune) ([][]string, error) {
+	r := encodingcsv.NewReader(strings.NewReader(strings.TrimPrefix(text, "\ufeff")))
 	r.Comma = delim
 	r.FieldsPerRecord = -1
 	return r.ReadAll()
 }
 
-func stringify(grid [][]string, delim rune) (string, error) {
+func Stringify(grid [][]string, delim rune) (string, error) {
 	var sb strings.Builder
 	w := encodingcsv.NewWriter(&sb)
 	w.Comma = delim
-	if err := w.WriteAll(grid); err != nil {
-		return "", err
+	err := w.WriteAll(grid)
+	return sb.String(), err
+}
+
+// Cell converts field text to a value: a number if asked and possible.
+func Cell(s string, numbers bool) vm.Value {
+	if numbers {
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return i
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return f
+		}
 	}
-	w.Flush()
-	return sb.String(), w.Error()
+	return s
+}
+
+// Text is the field text for a value; a missing one is an empty field.
+func Text(v vm.Value) string {
+	if v == nil {
+		return ""
+	}
+	return vm.ToString(v)
 }
 
 type options struct {
-	header     bool
-	numbers    bool
-	delim      rune
-	columnsRaw []string
+	header  bool
+	numbers bool
+	delim   rune
+	columns []string
 }
 
 func readOpts(args []vm.Value, n int) options {
 	o := options{delim: ','}
-	if n < 1 || n > len(args) || args[n-1] == nil {
-		return o
-	}
-	t, ok := args[n-1].(*vm.Table)
+	t, ok := native.Arg(args, n).(*vm.Table)
 	if !ok {
 		return o
 	}
@@ -118,106 +111,68 @@ func readOpts(args []vm.Value, n int) options {
 		o.delim = d[0]
 	}
 	if cols, ok := t.Get("columns").(*vm.Table); ok {
-		nc := int(cols.Len())
-		o.columnsRaw = make([]string, nc)
-		for i := 1; i <= nc; i++ {
-			s, ok := cols.Get(int64(i)).(string)
-			if !ok {
-				panic(vm.Errorf("csv: opts.columns[%d] must be a string", i))
+		o.columns = make([]string, cols.Len())
+		for i := range o.columns {
+			if o.columns[i], ok = cols.Get(int64(i + 1)).(string); !ok {
+				panic(vm.Errorf("csv: opts.columns[%d] must be a string", i+1))
 			}
-			o.columnsRaw[i-1] = s
 		}
 	}
 	return o
 }
 
 func gridToTable(grid [][]string, o options) *vm.Table {
-	if !o.header {
-		out := vm.NewTable(len(grid), 0)
-		for i, row := range grid {
-			out.Set(int64(i+1), rowToArray(row, o.numbers))
-		}
-		return out
+	var header []string
+	if o.header && len(grid) > 0 {
+		header, grid = grid[0], grid[1:]
 	}
-	if len(grid) == 0 {
-		return vm.NewTable(0, 0)
-	}
-	cols := grid[0]
-	out := vm.NewTable(len(grid)-1, 0)
-	for i, row := range grid[1:] {
-		rec := vm.NewTable(0, len(cols))
-		for j, name := range cols {
-			if j < len(row) {
-				rec.Set(name, cell(row[j], o.numbers))
-			} else {
-				rec.Set(name, "")
+	rows := make([]*vm.Table, len(grid))
+	for i, row := range grid {
+		rec := vm.NewTable(len(row), len(header))
+		if o.header {
+			for j, name := range header {
+				if j < len(row) {
+					rec.Set(name, Cell(row[j], o.numbers))
+				} else {
+					rec.Set(name, "")
+				}
+			}
+		} else {
+			for j, field := range row {
+				rec.Set(int64(j+1), Cell(field, o.numbers))
 			}
 		}
-		out.Set(int64(i+1), rec)
+		rows[i] = rec
 	}
-	return out
-}
-
-func rowToArray(row []string, numbers bool) *vm.Table {
-	t := vm.NewTable(len(row), 0)
-	for j, v := range row {
-		t.Set(int64(j+1), cell(v, numbers))
-	}
-	return t
-}
-
-func cell(s string, numbers bool) vm.Value {
-	if !numbers {
-		return s
-	}
-	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return i
-	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
-		return f
-	}
-	return s
+	return native.Array(rows)
 }
 
 func tableToGrid(site string, data *vm.Table, o options) [][]string {
-	n := int(data.Len())
+	kind := "an array"
+	var grid [][]string
 	if o.header {
-		cols := columnsOpt(site, o)
-		grid := make([][]string, 0, n+1)
-		grid = append(grid, cols)
-		for i := 1; i <= n; i++ {
-			rec, ok := data.Get(int64(i)).(*vm.Table)
-			if !ok {
-				panic(vm.Errorf("%s: row %d must be a table when header is set", site, i))
-			}
-			row := make([]string, len(cols))
-			for j, name := range cols {
-				row[j] = vm.ToString(rec.Get(name))
-			}
-			grid = append(grid, row)
+		if o.columns == nil {
+			panic(vm.Errorf("%s: opts.columns is required when header is set (an ordered array of column names)", site))
 		}
-		return grid
+		kind = "a table when header is set"
+		grid = append(grid, o.columns)
 	}
-
-	grid := make([][]string, 0, n)
-	for i := 1; i <= n; i++ {
-		row, ok := data.Get(int64(i)).(*vm.Table)
+	for i := int64(1); i <= data.Len(); i++ {
+		rec, ok := data.Get(i).(*vm.Table)
 		if !ok {
-			panic(vm.Errorf("%s: row %d must be an array", site, i))
+			panic(vm.Errorf("%s: row %d must be %s", site, i, kind))
 		}
-		m := int(row.Len())
-		cells := make([]string, m)
-		for j := 1; j <= m; j++ {
-			cells[j-1] = vm.ToString(row.Get(int64(j)))
+		var row []string
+		if o.header {
+			for _, name := range o.columns {
+				row = append(row, Text(rec.Get(name)))
+			}
+		} else {
+			for j := int64(1); j <= rec.Len(); j++ {
+				row = append(row, Text(rec.Get(j)))
+			}
 		}
-		grid = append(grid, cells)
+		grid = append(grid, row)
 	}
 	return grid
-}
-
-func columnsOpt(site string, o options) []string {
-	if o.columnsRaw == nil {
-		panic(vm.Errorf("%s: opts.columns is required when header is set (an ordered array of column names)", site))
-	}
-	return o.columnsRaw
 }

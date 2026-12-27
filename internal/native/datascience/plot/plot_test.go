@@ -95,3 +95,22 @@ func TestXMLEscape(t *testing.T) {
 		t.Fatalf("escape: %q", got)
 	}
 }
+
+// Near 1e16 adding the step changed nothing, so the tick list grew for ever.
+func TestTicksTerminateOnHugeValues(t *testing.T) {
+	for _, r := range [][2]float64{{1e16, 1e16 + 2}, {-1e300, 1e300}, {0, 1}, {0.999999, 1.000001}, {-7, 93}} {
+		if n := len(niceTicks(r[0], r[1], 6)); n < 1 || n > 12 {
+			t.Errorf("niceTicks(%g, %g) returned %d ticks", r[0], r[1], n)
+		}
+	}
+}
+
+func TestColorIsEscaped(t *testing.T) {
+	f := newFigure()
+	for _, kind := range []string{"line", "scatter", "bar"} {
+		f.series = append(f.series, &series{kind: kind, xs: []float64{1}, ys: []float64{1}, label: "l", color: `"/><script>`})
+	}
+	if strings.Contains(f.renderSVG(), "<script>") {
+		t.Error("a color broke out of its SVG attribute")
+	}
+}

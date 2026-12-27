@@ -1,7 +1,8 @@
 package ui
 
-import "github.com/hilthontt/luascript/v3/internal/vm"
+import (
+	"github.com/hilthontt/luascript/v3/internal/native"
+	"github.com/hilthontt/luascript/v3/internal/vm"
+)
 
-func RegisterUIPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "ui", uiLoader)
-}
+func RegisterUIPreload(v *vm.VM) { native.Preload(v, "ui", newUI) }

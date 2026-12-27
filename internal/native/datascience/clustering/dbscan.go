@@ -27,20 +27,22 @@ func DBSCAN(data []Point, eps float64, minPts int) []int {
 		cluster++
 		labels[i] = cluster
 
-		seeds := make([]int, len(neighbors))
-		copy(seeds, neighbors)
-		for s := 0; s < len(seeds); s++ {
-			q := seeds[s]
-			if labels[q] == Noise {
-				labels[q] = cluster
+		// Points join the queue once, when they join the cluster.
+		var queue []int
+		join := func(points []int) {
+			for _, q := range points {
+				if labels[q] == undefined {
+					queue = append(queue, q)
+				}
+				if labels[q] == undefined || labels[q] == Noise {
+					labels[q] = cluster
+				}
 			}
-			if labels[q] != undefined {
-				continue
-			}
-			labels[q] = cluster
-			qn := regionQuery(data, q, eps2)
-			if len(qn) >= minPts {
-				seeds = append(seeds, qn...)
+		}
+		join(neighbors)
+		for s := 0; s < len(queue); s++ {
+			if qn := regionQuery(data, queue[s], eps2); len(qn) >= minPts {
+				join(qn)
 			}
 		}
 	}

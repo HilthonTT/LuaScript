@@ -1,93 +1,77 @@
 package std
 
+import "github.com/hilthontt/luascript/v3/internal/vm"
+
+// Deque is a growable ring; its length is always a power of two.
 type Deque struct {
-	buf  []any
+	buf  []vm.Value
 	head int
 	size int
 }
 
-func NewDeque() *Deque {
-	return &Deque{}
-}
+func (d *Deque) Size() int { return d.size }
 
-func (d *Deque) Size() int {
-	return d.size
-}
+// at is the buffer index of element i, counting from the front.
+func (d *Deque) at(i int) int { return (d.head + i) & (len(d.buf) - 1) }
 
-func (d *Deque) Empty() bool {
-	return d.size == 0
-}
-
-func (d *Deque) PushBack(v any) {
+func (d *Deque) PushBack(v vm.Value) {
 	d.growIfFull()
-	tail := (d.head + d.size) & (len(d.buf) - 1)
-	d.buf[tail] = v
+	d.buf[d.at(d.size)] = v
 	d.size++
 }
 
-func (d *Deque) PushFront(v any) {
+func (d *Deque) PushFront(v vm.Value) {
 	d.growIfFull()
-	d.head = (d.head - 1) & (len(d.buf) - 1)
+	d.head = d.at(-1)
 	d.buf[d.head] = v
 	d.size++
 }
 
-func (d *Deque) PopFront() (any, bool) {
-	if d.size == 0 {
-		return nil, false
+func (d *Deque) PopFront() vm.Value {
+	v := d.Front()
+	if d.size > 0 {
+		d.buf[d.head] = nil
+		d.head = d.at(1)
+		d.size--
 	}
-	v := d.buf[d.head]
-	d.buf[d.head] = nil
-	d.head = (d.head + 1) & (len(d.buf) - 1)
-	d.size--
-	return v, true
+	return v
 }
 
-func (d *Deque) PopBack() (any, bool) {
-	if d.size == 0 {
-		return nil, false
+func (d *Deque) PopBack() vm.Value {
+	v := d.Back()
+	if d.size > 0 {
+		d.size--
+		d.buf[d.at(d.size)] = nil
 	}
-	tail := (d.head + d.size - 1) & (len(d.buf) - 1)
-	v := d.buf[tail]
-	d.buf[tail] = nil
-	d.size--
-	return v, true
+	return v
 }
 
-func (d *Deque) Front() (any, bool) {
+func (d *Deque) Front() vm.Value {
 	if d.size == 0 {
-		return nil, false
+		return nil
 	}
-	return d.buf[d.head], true
+	return d.buf[d.head]
 }
 
-func (d *Deque) Back() (any, bool) {
+func (d *Deque) Back() vm.Value {
 	if d.size == 0 {
-		return nil, false
+		return nil
 	}
-	tail := (d.head + d.size - 1) & (len(d.buf) - 1)
-	return d.buf[tail], true
+	return d.buf[d.at(d.size-1)]
 }
 
-func (d *Deque) Clear() {
-	for i := range d.buf {
-		d.buf[i] = nil
+func (d *Deque) Values() []vm.Value {
+	out := make([]vm.Value, d.size)
+	for i := range out {
+		out[i] = d.buf[d.at(i)]
 	}
-	d.head = 0
-	d.size = 0
+	return out
 }
 
 func (d *Deque) growIfFull() {
-	if len(d.buf) == 0 {
-		d.buf = make([]any, 8)
-		return
+	if d.size == len(d.buf) {
+		grown := make([]vm.Value, max(8, 2*len(d.buf)))
+		copy(grown, d.Values())
+		d.buf, d.head = grown, 0
 	}
-	if d.size < len(d.buf) {
-		return
-	}
-	nbuf := make([]any, len(d.buf)*2)
-	n := copy(nbuf, d.buf[d.head:])
-	copy(nbuf[n:], d.buf[:d.head])
-	d.buf = nbuf
-	d.head = 0
 }

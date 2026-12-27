@@ -48,23 +48,15 @@ func GetActivation(act ActivationType) Differentiable {
 		return Tanh{}
 	case ActivationReLU:
 		return ReLU{}
-	case ActivationLinear:
-		return Linear{}
-	case ActivationSoftmax:
-		return Linear{}
 	}
-	return Linear{}
+	return Linear{} // softmax is applied by the layer
 }
 
 type Sigmoid struct{}
 
-func (a Sigmoid) F(x float64) float64 { return Logistic(x, 1) }
+func (a Sigmoid) F(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
 
 func (a Sigmoid) Df(y float64) float64 { return y * (1 - y) }
-
-func Logistic(x, a float64) float64 {
-	return 1 / (1 + math.Exp(-a*x))
-}
 
 type Tanh struct{}
 

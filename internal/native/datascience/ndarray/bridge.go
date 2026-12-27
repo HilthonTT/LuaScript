@@ -4,22 +4,21 @@ import (
 	"math"
 	"sync"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 const ndKey = "\x00ndarray"
 
-var (
-	ndMeta    *vm.Table
-	metaOnce  sync.Once
-	ndMethods *vm.Table
-)
+// ndMeta is shared by every array, whichever VM made it.
+var ndMeta func() *vm.Table
+
+func init() { ndMeta = sync.OnceValue(buildMeta) }
 
 func wrap(a *ndarray) *vm.Table {
-	metaOnce.Do(buildMeta)
 	t := vm.NewTable(0, 1)
 	t.Set(ndKey, a)
-	t.SetMetatable(ndMeta)
+	t.SetMetatable(ndMeta())
 	return t
 }
 
@@ -59,39 +58,27 @@ func selfND(site string, args []vm.Value) *ndarray {
 	return p
 }
 
-func argAt(args []vm.Value, i int) vm.Value {
-	if i < 1 || i > len(args) {
-		return nil
-	}
-	return args[i-1]
-}
+func newModule() *vm.Table {
+	m := native.NewMethods("ndarray.")
+	set := m.Add
 
-func ndLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	m := vm.NewTable(0, 16)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		m.Set(name, &vm.GoFunc{Name: "ndarray." + name, Fn: fn})
+	for _, name := range []string{"array", "from_table"} {
+		site := "ndarray." + name
+		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{wrap(fromNested(site, vm.TableArg(site, 1, args)))}
+		})
 	}
-
-	set("array", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{wrap(fromNested("ndarray.array", vm.TableArg("ndarray.array", 1, args)))}
-	})
-	set("zeros", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{wrap(newND(shapeArgs("ndarray.zeros", args, 1)))}
-	})
-	set("ones", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := newND(shapeArgs("ndarray.ones", args, 1))
-		for i := range a.data {
-			a.data[i] = 1
-		}
-		return []vm.Value{wrap(a)}
-	})
-	set("full", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		val := vm.FloatArg("ndarray.full", 1, args)
-		a := newND(shapeArgs("ndarray.full", args, 2))
+	filled := func(site string, args []vm.Value, from int, val float64) []vm.Value {
+		a := newND(shapeArgs(site, args, from))
 		for i := range a.data {
 			a.data[i] = val
 		}
 		return []vm.Value{wrap(a)}
+	}
+	set("zeros", func(_ *vm.VM, args []vm.Value) []vm.Value { return filled("ndarray.zeros", args, 1, 0) })
+	set("ones", func(_ *vm.VM, args []vm.Value) []vm.Value { return filled("ndarray.ones", args, 1, 1) })
+	set("full", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return filled("ndarray.full", args, 2, vm.FloatArg("ndarray.full", 1, args))
 	})
 	set("arange", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{wrap(arange(args))}
@@ -122,21 +109,18 @@ func ndLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 		}
 		return []vm.Value{wrap(a)}
 	})
-	set("from_table", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{wrap(fromNested("ndarray.from_table", vm.TableArg("ndarray.from_table", 1, args)))}
-	})
 	set("matmul", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := ndArg("ndarray.matmul", argAt(args, 1))
-		b := ndArg("ndarray.matmul", argAt(args, 2))
+		a := ndArg("ndarray.matmul", native.Arg(args, 1))
+		b := ndArg("ndarray.matmul", native.Arg(args, 2))
 		return []vm.Value{result(matmul(a, b))}
 	})
 	set("concat", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := ndArg("ndarray.concat", argAt(args, 1))
-		b := ndArg("ndarray.concat", argAt(args, 2))
+		a := ndArg("ndarray.concat", native.Arg(args, 1))
+		b := ndArg("ndarray.concat", native.Arg(args, 2))
 		return []vm.Value{wrap(concat1D("ndarray.concat", a, b))}
 	})
 	set("is_ndarray", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		if t, ok := argAt(args, 1).(*vm.Table); ok {
+		if t, ok := native.Arg(args, 1).(*vm.Table); ok {
 			if _, ok := t.Get(ndKey).(*ndarray); ok {
 				return []vm.Value{true}
 			}
@@ -145,11 +129,11 @@ func ndLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 	})
 
 	m.Set("VERSION", "0.1.0")
-	return []vm.Value{m}
+	return m.Table
 }
 
 func shapeArgs(site string, args []vm.Value, from int) []int {
-	if t, ok := argAt(args, from).(*vm.Table); ok {
+	if t, ok := native.Arg(args, from).(*vm.Table); ok {
 		n := int(t.Len())
 		shape := make([]int, n)
 		for i := 1; i <= n; i++ {
@@ -195,24 +179,13 @@ func arange(args []vm.Value) *ndarray {
 		}
 	}
 	var vals []float64
-	if step > 0 {
-		for x := start; x < stop; x += step {
-			vals = append(vals, x)
-			if len(vals) > maxNDElems {
-				panic(vm.Errorf("ndarray.arange: range exceeds %d elements", maxNDElems))
-			}
-		}
-	} else {
-		for x := start; x > stop; x += step {
-			vals = append(vals, x)
-			if len(vals) > maxNDElems {
-				panic(vm.Errorf("ndarray.arange: range exceeds %d elements", maxNDElems))
-			}
+	for x := start; step > 0 && x < stop || step < 0 && x > stop; x += step {
+		vals = append(vals, x)
+		if len(vals) > maxNDElems {
+			panic(vm.Errorf("ndarray.arange: range exceeds %d elements", maxNDElems))
 		}
 	}
-	a := newND([]int{len(vals)})
-	copy(a.data, vals)
-	return a
+	return vector(vals)
 }
 
 func concat1D(site string, a, b *ndarray) *ndarray {
@@ -226,7 +199,7 @@ func concat1D(site string, a, b *ndarray) *ndarray {
 }
 
 func fromNested(site string, t *vm.Table) *ndarray {
-	shape := inferShape(t)
+	shape := inferShape(site, t)
 	a := newND(shape)
 	idx := 0
 	var fill func(v vm.Value, depth int)
@@ -255,7 +228,10 @@ func fromNested(site string, t *vm.Table) *ndarray {
 	return a
 }
 
-func inferShape(t *vm.Table) []int {
+// maxDims bounds nesting, so a table that contains itself raises.
+const maxDims = 64
+
+func inferShape(site string, t *vm.Table) []int {
 	shape := []int{}
 	var v vm.Value = t
 	for {
@@ -265,6 +241,9 @@ func inferShape(t *vm.Table) []int {
 		}
 		n := int(tv.Len())
 		shape = append(shape, n)
+		if len(shape) > maxDims {
+			panic(vm.Errorf("%s: nested more than %d levels deep (cyclic table?)", site, maxDims))
+		}
 		if n == 0 {
 			break
 		}

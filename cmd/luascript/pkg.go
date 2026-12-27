@@ -15,8 +15,7 @@ func runPkg(argv []string) int {
 
 	wd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "pkg:", err)
-		return 1
+		return fail("pkg:", err)
 	}
 	env := &pkgmanager.Env{
 		Root:    wd,
@@ -28,13 +27,13 @@ func runPkg(argv []string) int {
 	switch sub {
 	case "add":
 		fs := flag.NewFlagSet("pkg add", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		if err := fs.Parse(rest); err != nil {
-			return 2
+		fs.Usage = func() { fmt.Fprintln(os.Stderr, "usage: luascript pkg add <host/path[@ref]> [name]") }
+		if code, ok := parseFlags(fs, rest); !ok {
+			return code
 		}
 		args := fs.Args()
 		if len(args) < 1 || len(args) > 2 {
-			fmt.Fprintln(os.Stderr, "usage: luascript pkg add <host/path[@ref]> [name]")
+			fs.Usage()
 			return 2
 		}
 		name := ""
@@ -42,15 +41,13 @@ func runPkg(argv []string) int {
 			name = args[1]
 		}
 		if err := env.Add(args[0], name); err != nil {
-			fmt.Fprintln(os.Stderr, "pkg add:", err)
-			return 1
+			return fail("pkg add:", err)
 		}
 		return 0
 
 	case "install", "i":
 		if err := env.Install(); err != nil {
-			fmt.Fprintln(os.Stderr, "pkg install:", err)
-			return 1
+			return fail("pkg install:", err)
 		}
 		return 0
 
@@ -60,8 +57,7 @@ func runPkg(argv []string) int {
 			return 2
 		}
 		if err := env.Remove(rest[0]); err != nil {
-			fmt.Fprintln(os.Stderr, "pkg remove:", err)
-			return 1
+			return fail("pkg remove:", err)
 		}
 		return 0
 

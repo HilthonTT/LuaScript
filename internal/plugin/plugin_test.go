@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,11 +143,7 @@ func TestSourceHashDistinguishesSources(t *testing.T) {
 }
 
 func TestModuleLoadsEverywhere(t *testing.T) {
-	res := pluginLoader(nil, nil)
-	m, ok := res[0].(*vm.Table)
-	if !ok {
-		t.Fatalf("loader returned %T, want *vm.Table", res[0])
-	}
+	m := newModule()
 	for _, key := range []string{"supported", "unsupported_reason", "generate", "open", "dir"} {
 		if m.Get(key) == nil {
 			t.Errorf("module is missing %q", key)
@@ -154,5 +151,29 @@ func TestModuleLoadsEverywhere(t *testing.T) {
 	}
 	if _, ok := m.Get("supported").(bool); !ok {
 		t.Errorf("plugin.supported = %#v, want a boolean", m.Get("supported"))
+	}
+}
+
+func TestValidateName(t *testing.T) {
+	for _, bad := range []string{"", "../../x", "/etc/x", "a\ngo 1.1", "-x", "a b"} {
+		if validateName(bad) == nil {
+			t.Errorf("validateName(%q) accepted the name", bad)
+		}
+	}
+	for _, ok := range []string{"sql", "my-plugin_2", "group/sql"} {
+		if err := validateName(ok); err != nil {
+			t.Errorf("validateName(%q): %v", ok, err)
+		}
+	}
+}
+
+// Without a cache directory, plugins were built and loaded from a fixed path
+// in the shared temporary directory, where another user could plant one.
+func TestPluginDirWithoutCacheDirIsPrivate(t *testing.T) {
+	for _, name := range []string{"LUASCRIPT_PLUGIN_DIR", "HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(name, "")
+	}
+	if got, shared := pluginDir(), filepath.Join(os.TempDir(), "luascript", "plugins"); got == shared {
+		t.Errorf("pluginDir() = %q, a path any user can create", got)
 	}
 }

@@ -77,3 +77,11 @@ func (o *Adam) Update(value, gradient float64, t, idx int) float64 {
 
 	return -o.lrt * (o.m[idx] / (math.Sqrt(o.v[idx]) + o.epsilon))
 }
+
+// fparam treats an option left at zero as unset.
+func fparam(val, fallback float64) float64 {
+	if val == 0 {
+		return fallback
+	}
+	return val
+}

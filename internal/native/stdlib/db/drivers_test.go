@@ -178,3 +178,14 @@ func TestExpectedDriversAreCompiledIn(t *testing.T) {
 		}
 	}
 }
+
+// Values of these types came out as strings, so arithmetic on them failed.
+func TestNarrowNumbersStayNumbers(t *testing.T) {
+	for _, tc := range []struct{ in, want any }{
+		{float32(0.1), 0.1}, {int32(-7), int64(-7)}, {uint64(7), int64(7)}, {uint64(1 << 63), "9223372036854775808"},
+	} {
+		if got := goToLua(tc.in); got != tc.want {
+			t.Errorf("goToLua(%T %v) = %T %v, want %T %v", tc.in, tc.in, got, got, tc.want, tc.want)
+		}
+	}
+}

@@ -1,6 +1,10 @@
 package classification
 
-import "math"
+import (
+	"math"
+
+	"github.com/hilthontt/luascript/v3/internal/native"
+)
 
 type SVMKernel int
 
@@ -103,10 +107,7 @@ func dot(a, b []float64) float64 {
 }
 
 func (s *SVM) Fit(features [][]float64, labels []string) {
-	for _, l := range labels {
-		s.classes.observe(l)
-	}
-
+	s.classes = newClassMapper(labels)
 	n := len(features)
 	y := make([]float64, n)
 	for i, l := range labels {
@@ -170,7 +171,7 @@ func (s *SVM) Fit(features [][]float64, labels []string) {
 				}
 
 				aj -= y[j] * (ei - ej) / eta
-				aj = clamp(aj, lo, hi)
+				aj = native.Clamp(aj, lo, hi)
 				if math.Abs(aj-alpha[j]) < 1e-5 {
 					continue
 				}
@@ -229,16 +230,6 @@ func (s *SVM) DecisionFunction(x []float64) float64 {
 
 func (s *SVM) SupportVectorCount() int {
 	return len(s.sv)
-}
-
-func clamp(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
 }
 
 type lcg struct{ state uint64 }

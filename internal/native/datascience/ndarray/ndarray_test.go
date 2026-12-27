@@ -3,6 +3,9 @@ package ndarray
 import (
 	"math"
 	"testing"
+
+	"github.com/hilthontt/luascript/v3/internal/native"
+	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func nd(shape []int, data ...float64) *ndarray {
@@ -58,15 +61,15 @@ func TestEwiseScalarAndRowBroadcast(t *testing.T) {
 func TestReduceAllAndAxis(t *testing.T) {
 	a := nd([]int{2, 3}, 1, 2, 3, 4, 5, 6)
 
-	if s := a.reduceAll(sumf); s != 21 {
+	if s := native.Sumf(a.data); s != 21 {
 		t.Fatalf("sum all: got %v want 21", s)
 	}
-	col := a.alongAxis("sum", 0, sumf)
+	col := a.alongAxis("sum", 0, native.Sumf)
 	if !intsEqual(col.shape, []int{3}) {
 		t.Fatalf("axis0 shape %v", col.shape)
 	}
 	eqData(t, col, 5, 7, 9)
-	rm := a.alongAxis("mean", 1, meanf)
+	rm := a.alongAxis("mean", 1, native.Meanf)
 	eqData(t, rm, 2, 5)
 }
 
@@ -131,4 +134,44 @@ func intsEqual(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+func raises(t *testing.T, name string, fn func()) {
+	t.Helper()
+	defer func() {
+		if _, ok := recover().(vm.LuaError); !ok {
+			t.Errorf("%s: want a Lua error", name)
+		}
+	}()
+	fn()
+}
+
+func TestHostileShapesRaise(t *testing.T) {
+	cyclic := vm.NewTable(1, 0)
+	cyclic.Set(int64(1), cyclic)
+	raises(t, "self-containing table", func() { fromNested("ndarray.array", cyclic) })
+	raises(t, "zeros(0, 1e12)", func() { newND([]int{0, 1_000_000_000_000}) })
+	raises(t, "zeros(1e12, 0)", func() { newND([]int{1_000_000_000_000, 0}) })
+}
+
+func TestEmptyAxisToTable(t *testing.T) {
+	if got := newND([]int{0, 3}).toTable().(*vm.Table).Len(); got != 0 {
+		t.Errorf("zeros(0, 3):to_table() has %d rows, want 0", got)
+	}
+	if got := newND([]int{2, 0}).toTable().(*vm.Table).Len(); got != 2 {
+		t.Errorf("zeros(2, 0):to_table() has %d rows, want 2", got)
+	}
+}
+
+func TestEqualityWithOtherTables(t *testing.T) {
+	eq := ndMeta().Get("__eq").(*vm.GoFunc)
+	a := wrap(nd([]int{1}, 1))
+	for _, tc := range []struct {
+		other vm.Value
+		want  bool
+	}{{vm.NewTable(0, 0), false}, {wrap(nd([]int{1}, 1)), true}, {wrap(nd([]int{1}, 2)), false}} {
+		if got := eq.Fn(nil, []vm.Value{a, tc.other})[0]; got != tc.want {
+			t.Errorf("a == %v is %v, want %v", tc.other, got, tc.want)
+		}
+	}
 }

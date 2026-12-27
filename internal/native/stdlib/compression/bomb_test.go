@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"strings"
 	"testing"
+
+	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func TestInflateRejectsDecompressionBomb(t *testing.T) {
@@ -53,5 +55,14 @@ func TestInflateAcceptsNormalStream(t *testing.T) {
 	}
 	if out != msg {
 		t.Errorf("roundtrip = %q, want %q", out, msg)
+	}
+}
+
+// Counting reported byte 0xE9 as the two bytes of the letter it is in Latin-1.
+func TestSymbolCountKeepsBytes(t *testing.T) {
+	count := newCompression().Metatable().Get("__index").(*vm.Table).Get("symbol_count").(*vm.GoFunc)
+	out := count.Fn(nil, []vm.Value{"\xe9"})[0].(*vm.Table)
+	if got := out.Get(int64(1)).(*vm.Table).Get(int64(1)); got != "\xe9" {
+		t.Errorf("symbol = %q, want the byte that was counted", got)
 	}
 }

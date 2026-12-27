@@ -5,8 +5,11 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
+	"errors"
 	"io"
+	"strings"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
@@ -23,110 +26,46 @@ func inflate(site string, r io.Reader) (string, error) {
 	return string(out), nil
 }
 
-func addStdCodecs(methods *vm.Table) {
-	methods.Set("gzip_encode", &vm.GoFunc{Name: "compression:gzip_encode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.gzip_encode", 1, args)
-		level := optLevel("compression.gzip_encode", 2, args)
-		var buf bytes.Buffer
-		w, err := gzip.NewWriterLevel(&buf, level)
-		if err != nil {
-			panic(vm.Errorf("compression.gzip_encode: %s", err.Error()))
-		}
-		if _, err := w.Write([]byte(data)); err != nil {
-			panic(vm.Errorf("compression.gzip_encode: %s", err.Error()))
-		}
-		if err := w.Close(); err != nil {
-			panic(vm.Errorf("compression.gzip_encode: %s", err.Error()))
-		}
-		return []vm.Value{buf.String()}
-	}})
+func addStdCodecs(methods native.Methods) {
+	codec := func(name string, newWriter func(io.Writer, int) (io.WriteCloser, error), newReader func(io.Reader) (io.ReadCloser, error)) {
+		encode, decode := "compression."+name+"_encode", "compression."+name+"_decode"
+		methods.Add(name+"_encode", func(_ *vm.VM, args []vm.Value) []vm.Value {
+			data := vm.StringArg(encode, 1, args)
+			var buf bytes.Buffer
+			w, err := newWriter(&buf, optLevel(encode, 2, args))
+			native.Must(encode, err)
+			_, err = io.WriteString(w, data)
+			native.Must(encode, errors.Join(err, w.Close()))
+			return []vm.Value{buf.String()}
+		})
+		methods.Add(name+"_decode", func(_ *vm.VM, args []vm.Value) []vm.Value {
+			r, err := newReader(strings.NewReader(vm.StringArg(decode, 1, args)))
+			native.Must(decode, err)
+			out, err := inflate(decode, r)
+			native.Must(decode, err)
+			return []vm.Value{out}
+		})
+	}
+	codec("gzip",
+		func(w io.Writer, level int) (io.WriteCloser, error) { return gzip.NewWriterLevel(w, level) },
+		func(r io.Reader) (io.ReadCloser, error) { return gzip.NewReader(r) })
+	codec("zlib",
+		func(w io.Writer, level int) (io.WriteCloser, error) { return zlib.NewWriterLevel(w, level) },
+		zlib.NewReader)
+	codec("deflate",
+		func(w io.Writer, level int) (io.WriteCloser, error) { return flate.NewWriter(w, level) },
+		func(r io.Reader) (io.ReadCloser, error) { return flate.NewReader(r), nil })
 
-	methods.Set("gzip_decode", &vm.GoFunc{Name: "compression:gzip_decode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.gzip_decode", 1, args)
-		r, err := gzip.NewReader(bytes.NewReader([]byte(data)))
-		if err != nil {
-			panic(vm.Errorf("compression.gzip_decode: %s", err.Error()))
-		}
-		out, err := inflate("compression.gzip_decode", r)
-		_ = r.Close()
-		if err != nil {
-			panic(vm.Errorf("compression.gzip_decode: %s", err.Error()))
-		}
-		return []vm.Value{out}
-	}})
-
-	methods.Set("zlib_encode", &vm.GoFunc{Name: "compression:zlib_encode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.zlib_encode", 1, args)
-		level := optLevel("compression.zlib_encode", 2, args)
-		var buf bytes.Buffer
-		w, err := zlib.NewWriterLevel(&buf, level)
-		if err != nil {
-			panic(vm.Errorf("compression.zlib_encode: %s", err.Error()))
-		}
-		if _, err := w.Write([]byte(data)); err != nil {
-			panic(vm.Errorf("compression.zlib_encode: %s", err.Error()))
-		}
-		if err := w.Close(); err != nil {
-			panic(vm.Errorf("compression.zlib_encode: %s", err.Error()))
-		}
-		return []vm.Value{buf.String()}
-	}})
-
-	methods.Set("zlib_decode", &vm.GoFunc{Name: "compression:zlib_decode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.zlib_decode", 1, args)
-		r, err := zlib.NewReader(bytes.NewReader([]byte(data)))
-		if err != nil {
-			panic(vm.Errorf("compression.zlib_decode: %s", err.Error()))
-		}
-		out, err := inflate("compression.zlib_decode", r)
-		_ = r.Close()
-		if err != nil {
-			panic(vm.Errorf("compression.zlib_decode: %s", err.Error()))
-		}
-		return []vm.Value{out}
-	}})
-
-	methods.Set("deflate_encode", &vm.GoFunc{Name: "compression:deflate_encode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.deflate_encode", 1, args)
-		level := optLevel("compression.deflate_encode", 2, args)
-		var buf bytes.Buffer
-		w, err := flate.NewWriter(&buf, level)
-		if err != nil {
-			panic(vm.Errorf("compression.deflate_encode: %s", err.Error()))
-		}
-		if _, err := w.Write([]byte(data)); err != nil {
-			panic(vm.Errorf("compression.deflate_encode: %s", err.Error()))
-		}
-		if err := w.Close(); err != nil {
-			panic(vm.Errorf("compression.deflate_encode: %s", err.Error()))
-		}
-		return []vm.Value{buf.String()}
-	}})
-
-	methods.Set("deflate_decode", &vm.GoFunc{Name: "compression:deflate_decode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.deflate_decode", 1, args)
-		r := flate.NewReader(bytes.NewReader([]byte(data)))
-		out, err := inflate("compression.deflate_decode", r)
-		_ = r.Close()
-		if err != nil {
-			panic(vm.Errorf("compression.deflate_decode: %s", err.Error()))
-		}
-		return []vm.Value{out}
-	}})
-
-	methods.Set("rle_encode", &vm.GoFunc{Name: "compression:rle_encode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.rle_encode", 1, args)
-		return []vm.Value{string(rleEncode([]byte(data)))}
-	}})
-
-	methods.Set("rle_decode", &vm.GoFunc{Name: "compression:rle_decode", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		data := vm.StringArg("compression.rle_decode", 1, args)
-		out, err := rleDecode("compression.rle_decode", []byte(data))
+	methods.Add("rle_encode", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{string(rleEncode([]byte(vm.StringArg("compression.rle_encode", 1, args))))}
+	})
+	methods.Add("rle_decode", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		out, err := rleDecode("compression.rle_decode", []byte(vm.StringArg("compression.rle_decode", 1, args)))
 		if err != nil {
 			panic(err)
 		}
 		return []vm.Value{string(out)}
-	}})
+	})
 }
 
 func optLevel(site string, n int, args []vm.Value) int {

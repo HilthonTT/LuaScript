@@ -130,7 +130,9 @@ shorthands — see the http page.`,
 		Synopsis: `local server = require("httpserver").new()`,
 		Detail: `Handlers receive a request table with method, path, query, body, host,
 remote_addr and headers, and return a response table with status, body
-and headers. Register routes before calling :listen — it blocks.`,
+and headers. Register routes before calling :listen — it blocks. A
+handler that raises answers 500 with a fixed text; its error message is
+written to stderr.`,
 		Example: `local server = require("httpserver").new()
 server:get("/health", function(req) return { status = 200, body = "ok" } end)
 server:set_not_found(function(req) return { status = 404, body = "nope" } end)
@@ -227,7 +229,8 @@ goroutines queue.after and queue.tick create.
 The data channel is never closed: :close closes a separate done channel,
 so a send racing a close never crashes the host. Values already buffered can
 still be received after :close; once drained, receives return nil, false,
-"closed".`,
+"closed". A :send or :receive without a timeout raises when no timer is left
+that could ever end the wait.`,
 		SeeAlso: []string{"queue", "coroutine"},
 		Entries: []Entry{
 			{Name: "send", Kind: EntryMethod, Signature: "ch:send(v [, timeout_ms]): boolean, string?",
@@ -504,7 +507,7 @@ print(df:select({ "name", "age" })
 			{Name: "select", Kind: EntryMethod, Signature: "df:select(names): frame", Summary: "A frame with only the named columns, given an array of names: df:select({ \"a\", \"b\" })."},
 			{Name: "drop", Kind: EntryMethod, Signature: "df:drop(names): frame", Summary: "A frame without the named columns, given an array of names."},
 			{Name: "rename", Kind: EntryMethod, Signature: "df:rename(mapping): frame",
-				Summary: "A frame with columns renamed, given an old-name to new-name table."},
+				Summary: "A frame with columns renamed, given an old-name to new-name table. Raises if two columns would share a name."},
 			{Name: "filter", Kind: EntryMethod, Signature: "df:filter(fn): frame",
 				Summary: "The rows for which fn(row) is truthy."},
 			{Name: "with_column", Kind: EntryMethod, Signature: "df:with_column(name, fn): frame",
@@ -525,7 +528,7 @@ first, last. Output columns are named <column>_<aggregation>, e.g.
 			{Name: "ncols", Kind: EntryMethod, Signature: "df:ncols(): number", Summary: "The column count."},
 			{Name: "columns", Kind: EntryMethod, Signature: "df:columns(): table", Summary: "The column names, in order."},
 			{Name: "to_table", Kind: EntryMethod, Signature: "df:to_table(): table", Summary: "A table of named columns, the shape dataframe.new accepts."},
-			{Name: "to_csv", Kind: EntryMethod, Signature: "df:to_csv([path]): string?", Summary: "Writes the frame to a CSV file, or returns the CSV text when no path is given."},
+			{Name: "to_csv", Kind: EntryMethod, Signature: "df:to_csv([path]): string?", Summary: "Writes the frame to a CSV file, or returns the CSV text when no path is given. Missing values become empty fields."},
 			{Name: "show", Kind: EntryMethod, Signature: "df:show([max_rows])", Summary: "Prints the frame as an aligned table, at most max_rows rows (default 20)."},
 		},
 	},

@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"fmt"
-	"math"
 	"reflect"
 	"sync"
 
@@ -118,7 +117,7 @@ func callReflected(fn reflect.Value, name string, args []vm.Value) []vm.Value {
 	in := make([]reflect.Value, len(args))
 	for i, a := range args {
 		want := paramType(ft, i)
-		rv, err := toGo(a, want)
+		rv, err := toGo(a, want, 0)
 		if err != nil {
 			panic(vm.Errorf("bad argument #%d to '%s' (%v)", i+1, name, err))
 		}
@@ -150,7 +149,13 @@ func paramType(ft reflect.Type, i int) reflect.Type {
 	return ft.In(i)
 }
 
-func toGo(v vm.Value, want reflect.Type) (reflect.Value, error) {
+// maxDepth bounds nested tables, so one that contains itself raises.
+const maxDepth = 200
+
+func toGo(v vm.Value, want reflect.Type, depth int) (reflect.Value, error) {
+	if depth > maxDepth {
+		return reflect.Value{}, fmt.Errorf("table nested more than %d levels deep (cyclic table?)", maxDepth)
+	}
 	if v == nil {
 		return reflect.Zero(want), nil
 	}
@@ -167,7 +172,8 @@ func toGo(v vm.Value, want reflect.Type) (reflect.Value, error) {
 	}
 
 	if want.Kind() == reflect.Interface && want.NumMethod() == 0 {
-		return reflect.ValueOf(plainGo(v)), nil
+		x, err := plainGo(v, depth)
+		return reflect.ValueOf(&x).Elem(), err
 	}
 
 	switch x := v.(type) {
@@ -179,49 +185,45 @@ func toGo(v vm.Value, want reflect.Type) (reflect.Value, error) {
 		if want.Kind() == reflect.String || want == byteSliceType {
 			return reflect.ValueOf(x).Convert(want), nil
 		}
-	case int64:
-		if rv, ok := numberToGo(float64(x), x, true, want); ok {
-			return rv, nil
-		}
-	case float64:
-		if rv, ok := numberToGo(x, int64(x), false, want); ok {
+	case int64, float64:
+		if rv, ok := numberToGo(x, want); ok {
 			return rv, nil
 		}
 	case *vm.Table:
-		return tableToGo(x, want)
+		return tableToGo(x, want, depth+1)
 	}
 
 	return reflect.Value{}, fmt.Errorf("cannot convert %s to %s", vm.TypeName(v), want)
 }
 
-func numberToGo(f float64, i int64, isInt bool, want reflect.Type) (reflect.Value, bool) {
-	switch want.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		if !isInt {
-			if f != math.Trunc(f) || math.IsInf(f, 0) || math.IsNaN(f) {
-				return reflect.Value{}, false
-			}
-			i = int64(f)
-		}
-		rv := reflect.ValueOf(i)
-		if !rv.Type().ConvertibleTo(want) {
-			return reflect.Value{}, false
-		}
-		return rv.Convert(want), true
-	case reflect.Float32, reflect.Float64:
-		return reflect.ValueOf(f).Convert(want), true
+// numberToGo converts x if want can hold it: 300 is not a uint8, nor 1.5 an int.
+func numberToGo(x vm.Value, want reflect.Type) (reflect.Value, bool) {
+	out := reflect.New(want).Elem()
+	if out.CanFloat() {
+		f, ok := vm.ToFloat(x)
+		out.SetFloat(f)
+		return out, ok
 	}
-	return reflect.Value{}, false
+	i, ok := vm.ToInteger(x)
+	switch {
+	case !ok:
+	case out.CanInt() && !out.OverflowInt(i):
+		out.SetInt(i)
+		return out, true
+	case out.CanUint() && i >= 0 && !out.OverflowUint(uint64(i)):
+		out.SetUint(uint64(i))
+		return out, true
+	}
+	return out, false
 }
 
-func tableToGo(t *vm.Table, want reflect.Type) (reflect.Value, error) {
+func tableToGo(t *vm.Table, want reflect.Type, depth int) (reflect.Value, error) {
 	switch want.Kind() {
 	case reflect.Slice:
 		n := int(t.Len())
 		out := reflect.MakeSlice(want, n, n)
 		for i := range n {
-			ev, err := toGo(t.Get(int64(i+1)), want.Elem())
+			ev, err := toGo(t.Get(int64(i+1)), want.Elem(), depth)
 			if err != nil {
 				return reflect.Value{}, fmt.Errorf("element %d: %w", i+1, err)
 			}
@@ -235,11 +237,11 @@ func tableToGo(t *vm.Table, want reflect.Type) (reflect.Value, error) {
 			if ks, ok := k.(string); ok && ks == goValueKey {
 				continue
 			}
-			kv, err := toGo(k, want.Key())
+			kv, err := toGo(k, want.Key(), depth)
 			if err != nil {
 				return reflect.Value{}, fmt.Errorf("key %v: %w", k, err)
 			}
-			ev, err := toGo(v, want.Elem())
+			ev, err := toGo(v, want.Elem(), depth)
 			if err != nil {
 				return reflect.Value{}, fmt.Errorf("value at key %v: %w", k, err)
 			}
@@ -250,27 +252,30 @@ func tableToGo(t *vm.Table, want reflect.Type) (reflect.Value, error) {
 	return reflect.Value{}, fmt.Errorf("cannot convert table to %s", want)
 }
 
-func plainGo(v vm.Value) any {
+// plainGo gives an interface parameter Go slices and maps instead of tables.
+func plainGo(v vm.Value, depth int) (any, error) {
 	t, ok := v.(*vm.Table)
 	if !ok {
-		return v
+		return v, nil
 	}
-	if n := int(t.Len()); n > 0 {
-		out := make([]any, n)
-		for i := range n {
-			out[i] = plainGo(t.Get(int64(i + 1)))
+	if t.Len() > 0 {
+		list, err := tableToGo(t, reflect.TypeFor[[]any](), depth+1)
+		if err != nil {
+			return nil, err
 		}
-		return out
+		return list.Interface(), nil
 	}
-	out := map[string]any{}
+	fields := vm.NewTable(0, 0) // only string keys fit
 	for k, val := t.Next(nil); k != nil; k, val = t.Next(k) {
-		ks, ok := k.(string)
-		if !ok || ks == goValueKey {
-			continue
+		if _, ok := k.(string); ok {
+			fields.Set(k, val)
 		}
-		out[ks] = plainGo(val)
 	}
-	return out
+	m, err := tableToGo(fields, reflect.TypeFor[map[string]any](), depth+1)
+	if err != nil {
+		return nil, err
+	}
+	return m.Interface(), nil
 }
 
 func fromGo(rv reflect.Value) vm.Value {

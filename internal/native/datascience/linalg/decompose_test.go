@@ -25,7 +25,7 @@ func assertMatrixEqual(t *testing.T, got, want [][]float64, eps float64, what st
 }
 
 func matmulRaw(a, b [][]float64) [][]float64 {
-	out := zeroMatrix(len(a), cols(b))
+	out := filled(len(a), cols(b), 0)
 	for i := range a {
 		for j := range cols(b) {
 			s := 0.0
@@ -39,7 +39,7 @@ func matmulRaw(a, b [][]float64) [][]float64 {
 }
 
 func transposeRaw(a [][]float64) [][]float64 {
-	out := zeroMatrix(cols(a), len(a))
+	out := filled(cols(a), len(a), 0)
 	for i := range a {
 		for j := range a[i] {
 			out[j][i] = a[i][j]
@@ -91,7 +91,7 @@ func TestQRReconstructsAndIsOrthonormal(t *testing.T) {
 		t.Fatal("qrDecompose failed on a full-rank matrix")
 	}
 	assertMatrixEqual(t, matmulRaw(q, r), a, 1e-9, "Q*R")
-	assertMatrixEqual(t, matmulRaw(transposeRaw(q), q), identityMatrix(3), 1e-9, "Qt*Q")
+	assertMatrixEqual(t, matmulRaw(transposeRaw(q), q), identity(3), 1e-9, "Qt*Q")
 
 	for i := range r {
 		for j := range i {
@@ -109,7 +109,7 @@ func TestQRHandlesTallMatrix(t *testing.T) {
 		t.Fatal("qrDecompose failed on a tall full-rank matrix")
 	}
 	assertMatrixEqual(t, matmulRaw(q, r), a, 1e-9, "Q*R")
-	assertMatrixEqual(t, matmulRaw(transposeRaw(q), q), identityMatrix(2), 1e-9, "Qt*Q")
+	assertMatrixEqual(t, matmulRaw(transposeRaw(q), q), identity(2), 1e-9, "Qt*Q")
 }
 
 func TestQRRejectsDependentColumns(t *testing.T) {
@@ -162,8 +162,8 @@ func TestRank(t *testing.T) {
 		m    [][]float64
 		want int
 	}{
-		{"identity", identityMatrix(3), 3},
-		{"zero", zeroMatrix(3, 3), 0},
+		{"identity", identity(3), 3},
+		{"zero", filled(3, 3, 0), 0},
 		{"duplicate row", [][]float64{{1, 2}, {2, 4}}, 1},
 		{"full rank 2x2", [][]float64{{1, 2}, {3, 4}}, 2},
 		{"third row is the sum of the first two", [][]float64{{1, 0, 0}, {0, 1, 0}, {1, 1, 0}}, 2},
@@ -216,7 +216,7 @@ func TestEighVectorsOrthonormalAndTracePreserved(t *testing.T) {
 		{0, 1, 2},
 	}
 	values, vectors := eigenSymmetric(a)
-	assertMatrixEqual(t, matmulRaw(transposeRaw(vectors), vectors), identityMatrix(3), 1e-8, "Vt*V")
+	assertMatrixEqual(t, matmulRaw(transposeRaw(vectors), vectors), identity(3), 1e-8, "Vt*V")
 
 	trace, sum := 0.0, 0.0
 	for i := range a {

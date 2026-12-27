@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"text/template"
@@ -76,6 +77,14 @@ func (s *spec) validate() error {
 			return fmt.Errorf("duplicate plugin symbol %q; use `as` to give one of them a distinct name", f.As)
 		}
 		seen[f.As] = true
+	}
+	return nil
+}
+
+// validateName accepts a name that is safe as a directory and in go.mod.
+func validateName(name string) error {
+	if !importPathRe.MatchString(name) || !filepath.IsLocal(name) || strings.HasPrefix(name, "-") {
+		return fmt.Errorf("invalid plugin name %q", name)
 	}
 	return nil
 }

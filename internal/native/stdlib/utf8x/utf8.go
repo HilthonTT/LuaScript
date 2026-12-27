@@ -4,25 +4,19 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 const charpattern = "[\x00-\x7F\xC2-\xFD][\x80-\xBF]*"
 
 func RegisterUTF8Preload(v *vm.VM) {
-	vm.RegisterPreload(v, "utf8", loader)
-}
-
-func loader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	return []vm.Value{newUTF8()}
+	native.Preload(v, "utf8", newUTF8)
 }
 
 func newUTF8() *vm.Table {
-	m := vm.NewTable(0, 2)
-	methods := vm.NewTable(0, 6)
-	add := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "utf8." + name, Fn: fn})
-	}
+	methods := native.NewMethods("utf8.")
+	add := methods.Add
 
 	add("char", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		var b strings.Builder
@@ -41,14 +35,8 @@ func newUTF8() *vm.Table {
 
 	add("codepoint", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		s := vm.StringArg("codepoint", 1, args)
-		i := int64(1)
-		if len(args) >= 2 {
-			i = vm.IntArg("codepoint", 2, args)
-		}
-		j := i
-		if len(args) >= 3 {
-			j = vm.IntArg("codepoint", 3, args)
-		}
+		i := vm.OptInt("codepoint", 2, args, 1)
+		j := vm.OptInt("codepoint", 3, args, i)
 		bi, bj := luaRange(s, i, j)
 		var out []vm.Value
 		idx := bi
@@ -65,14 +53,8 @@ func newUTF8() *vm.Table {
 
 	add("len", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		s := vm.StringArg("len", 1, args)
-		i := int64(1)
-		if len(args) >= 2 {
-			i = vm.IntArg("len", 2, args)
-		}
-		j := int64(-1)
-		if len(args) >= 3 {
-			j = vm.IntArg("len", 3, args)
-		}
+		i := vm.OptInt("len", 2, args, 1)
+		j := vm.OptInt("len", 3, args, -1)
 		bi, bj := luaRange(s, i, j)
 		count := int64(0)
 		idx := bi
@@ -90,16 +72,11 @@ func newUTF8() *vm.Table {
 	add("offset", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		s := vm.StringArg("offset", 1, args)
 		n := vm.IntArg("offset", 2, args)
-		var i int64
-		if n >= 0 {
-			i = 1
-		} else {
+		i := int64(1)
+		if n < 0 {
 			i = int64(len(s)) + 1
 		}
-		if len(args) >= 3 {
-			i = vm.IntArg("offset", 3, args)
-		}
-		idx := luaPos1(s, i)
+		idx := luaPos1(s, vm.OptInt("offset", 3, args, i))
 		if idx < 0 || idx > len(s) {
 			panic(vm.Errorf("bad argument #3 to 'offset' (position out of bounds)"))
 		}
@@ -157,38 +134,29 @@ func newUTF8() *vm.Table {
 			if r == utf8.RuneError && sz <= 1 {
 				panic(vm.Errorf("invalid UTF-8 code at byte %d", idx+1))
 			}
-			_ = sz
 			return []vm.Value{int64(idx + 1), int64(r)}
 		}}
 		return []vm.Value{iter, s, int64(0)}
 	})
 
+	m := methods.Module("")
 	m.Set("charpattern", charpattern)
-
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	return m.Table
 }
 
+// encodeLua encodes r in up to six bytes, as Lua does for values past Unicode.
 func encodeLua(r uint32) []byte {
-	switch {
-	case r < 0x80:
+	if r < 0x80 {
 		return []byte{byte(r)}
-	case r < 0x800:
-		return []byte{byte(0xC0 | r>>6), byte(0x80 | r&0x3F)}
-	case r < 0x10000:
-		return []byte{byte(0xE0 | r>>12), byte(0x80 | r>>6&0x3F), byte(0x80 | r&0x3F)}
-	case r < 0x200000:
-		return []byte{byte(0xF0 | r>>18), byte(0x80 | r>>12&0x3F),
-			byte(0x80 | r>>6&0x3F), byte(0x80 | r&0x3F)}
-	case r < 0x4000000:
-		return []byte{byte(0xF8 | r>>24), byte(0x80 | r>>18&0x3F), byte(0x80 | r>>12&0x3F),
-			byte(0x80 | r>>6&0x3F), byte(0x80 | r&0x3F)}
-	default:
-		return []byte{byte(0xFC | r>>30), byte(0x80 | r>>24&0x3F), byte(0x80 | r>>18&0x3F),
-			byte(0x80 | r>>12&0x3F), byte(0x80 | r>>6&0x3F), byte(0x80 | r&0x3F)}
 	}
+	var tail []byte
+	lead := uint32(0x3F) // the largest value the first byte still has room for
+	for r > lead {
+		tail = append([]byte{byte(0x80 | r&0x3F)}, tail...)
+		r >>= 6
+		lead >>= 1
+	}
+	return append([]byte{byte(^(lead<<1 | 1) | r)}, tail...)
 }
 
 func luaRange(s string, i, j int64) (int, int) {

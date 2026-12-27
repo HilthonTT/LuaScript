@@ -5,496 +5,393 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strings"
-	"sync"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
-func ownFile(h *fileHandle) *fileHandle {
-	runtime.SetFinalizer(h, func(h *fileHandle) {
-		if !h.closed && !h.isStd {
-			_ = h.f.Close()
-		}
-	})
+func RegisterIOPreload(v *vm.VM) {
+	native.Preload(v, "io", newIO)
+}
+
+// fileHandle is the state behind a file table. An unreachable handle needs no
+// finalizer of its own: os.File closes itself.
+type fileHandle struct {
+	f             *os.File
+	br            *bufio.Reader
+	table         *vm.Table
+	closed        bool
+	isStd         bool
+	removeOnClose bool
+}
+
+func openHandle(f *os.File) *fileHandle {
+	h := &fileHandle{f: f, br: bufio.NewReader(f)}
+	h.table = newFileTable(h)
 	return h
 }
 
-func RegisterIOPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "io", loader)
-}
-
-func loader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	return []vm.Value{newIO()}
-}
-
-type fileHandle struct {
-	f      *os.File
-	br     *bufio.Reader
-	closed bool
-	isStd  bool
+func stdHandle(f *os.File, readable bool) *fileHandle {
+	h := openHandle(f)
+	h.isStd = true
+	if !readable {
+		h.br = nil
+	}
+	return h
 }
 
 func newIO() *vm.Table {
-	m := vm.NewTable(0, 10)
-	methods := vm.NewTable(0, 8)
-	add := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "io." + name, Fn: fn})
+	methods := native.NewMethods("io.")
+	m, _ := methods.Object()
+
+	in, out := stdHandle(os.Stdin, true), stdHandle(os.Stdout, false)
+	m.Set("stdin", in.table)
+	m.Set("stdout", out.table)
+	m.Set("stderr", stdHandle(os.Stderr, false).table)
+
+	opened := func(f *os.File, err error) (*fileHandle, []vm.Value) {
+		if err != nil {
+			return nil, []vm.Value{nil, err.Error()}
+		}
+		h := openHandle(f)
+		return h, []vm.Value{h.table}
 	}
 
-	stdinH := &fileHandle{f: os.Stdin, br: bufio.NewReader(os.Stdin), isStd: true}
-	stdoutH := &fileHandle{f: os.Stdout, isStd: true}
-	stderrH := &fileHandle{f: os.Stderr, isStd: true}
-
-	stdinT := newFileTable(stdinH)
-	stdoutT := newFileTable(stdoutH)
-	stderrT := newFileTable(stderrH)
-
-	m.Set("stdin", stdinT)
-	m.Set("stdout", stdoutT)
-	m.Set("stderr", stderrT)
-
-	defaultIn := stdinH
-	defaultOut := stdoutH
-
-	add("open", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		path := vm.StringArg("io.open", 1, args)
-		mode := "r"
-		if len(args) >= 2 {
-			mode = vm.StringArg("io.open", 2, args)
-		}
-		f, err := openMode(path, mode)
-		if err != nil {
-			return []vm.Value{nil, err.Error()}
-		}
-		return []vm.Value{newFileTable(ownFile(&fileHandle{f: f, br: bufio.NewReader(f)}))}
+	methods.Add("open", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		_, res := opened(openMode(vm.StringArg("io.open", 1, args), vm.OptString("io.open", 2, args, "r")))
+		return res
 	})
 
-	add("lines", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		var br *bufio.Reader
-		var owned *os.File
-		if len(args) >= 1 {
-			path := vm.StringArg("io.lines", 1, args)
-			f, err := os.Open(path)
-			if err != nil {
-				panic(vm.Errorf("io.lines: %s", err.Error()))
-			}
-			br = bufio.NewReader(f)
-			owned = f
-		} else {
-			if defaultIn.closed || defaultIn.br == nil {
+	methods.Add("tmpfile", func(*vm.VM, []vm.Value) []vm.Value {
+		h, res := opened(os.CreateTemp("", "lsc_tmp_*"))
+		if h != nil {
+			// Unlink it now where an open file can be, otherwise on close.
+			h.removeOnClose = os.Remove(h.f.Name()) != nil
+		}
+		return res
+	})
+
+	methods.Add("lines", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		if len(args) == 0 || args[0] == nil {
+			if in.closed || in.br == nil {
 				panic(vm.Errorf("io.lines: default input is not readable"))
 			}
-			br = defaultIn.br
+			return linesIter("io:lines:iter", in, nil, false)
 		}
-		var once sync.Once
-		closeOwned := func() {
-			once.Do(func() {
-				if owned != nil {
-					_ = owned.Close()
-				}
-			})
+		f, err := os.Open(vm.StringArg("io.lines", 1, args))
+		if err != nil {
+			panic(vm.Errorf("io.lines: %s", err.Error()))
 		}
-		iter := &vm.GoFunc{Name: "io:lines:iter", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-			line, err := br.ReadString('\n')
-			if err != nil && line == "" {
-				closeOwned()
-				return []vm.Value{nil}
-			}
-			line = strings.TrimRight(line, "\n")
-			line = strings.TrimRight(line, "\r")
-			return []vm.Value{line}
-		}}
-		if owned != nil {
-			runtime.SetFinalizer(iter, func(*vm.GoFunc) { closeOwned() })
-		}
-		return []vm.Value{iter}
+		return linesIter("io:lines:iter", openHandle(f), args[1:], true)
 	})
 
-	add("read", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return readFormats(defaultIn, args, 1)
+	methods.Add("read", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return readFormats(in, args)
 	})
-
-	add("write", func(v *vm.VM, args []vm.Value) []vm.Value {
-		if defaultOut.closed {
+	methods.Add("write", func(v *vm.VM, args []vm.Value) []vm.Value {
+		if out.closed {
 			panic(vm.Errorf("io.write: default output is closed"))
 		}
-		for _, a := range args {
-			fmt.Fprint(defaultOut.f, vm.ToStringMM(v, a))
-		}
-		return []vm.Value{newFileTable(defaultOut)}
+		return out.write(v, args)
+	})
+	methods.Add("flush", func(*vm.VM, []vm.Value) []vm.Value {
+		return out.flush()
 	})
 
-	add("close", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		var h *fileHandle
+	methods.Add("close", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		h := out
 		if len(args) >= 1 {
 			h = handleFrom(args[0])
-		} else {
-			h = defaultOut
 		}
 		if h == nil {
 			return []vm.Value{nil, "io.close: not a file handle"}
 		}
-		return closeHandle(h)
+		return h.close()
 	})
 
-	add("flush", func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if !defaultOut.closed && !defaultOut.isStd {
-			_ = defaultOut.f.Sync()
-		}
-		return []vm.Value{newFileTable(defaultOut)}
-	})
-
-	add("tmpfile", func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		f, err := os.CreateTemp("", "lsc_tmp_*")
-		if err != nil {
-			return []vm.Value{nil, err.Error()}
-		}
-		return []vm.Value{newFileTable(ownFile(&fileHandle{f: f, br: bufio.NewReader(f)}))}
-	})
-
-	add("type", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		if len(args) < 1 {
-			return []vm.Value{nil}
-		}
-		h := handleFrom(args[0])
-		if h == nil {
-			return []vm.Value{nil}
-		}
-		if h.closed {
-			return []vm.Value{"closed file"}
-		}
-		return []vm.Value{"file"}
-	})
-
-	add("input", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		if len(args) == 0 {
-			return []vm.Value{newFileTable(defaultIn)}
-		}
-		switch a := args[0].(type) {
-		case string:
-			f, err := os.Open(a)
-			if err != nil {
-				panic(vm.Errorf("io.input: %s", err.Error()))
+	methods.Add("type", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		if len(args) > 0 {
+			if h := handleFrom(args[0]); h != nil && h.closed {
+				return []vm.Value{"closed file"}
+			} else if h != nil {
+				return []vm.Value{"file"}
 			}
-			defaultIn = ownFile(&fileHandle{f: f, br: bufio.NewReader(f)})
-		default:
-			h := handleFrom(a)
-			if h == nil {
-				panic(vm.Errorf("io.input: expected file or filename"))
-			}
-			defaultIn = h
 		}
-		return []vm.Value{newFileTable(defaultIn)}
-	})
-	add("output", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		if len(args) == 0 {
-			return []vm.Value{newFileTable(defaultOut)}
-		}
-		switch a := args[0].(type) {
-		case string:
-			f, err := os.Create(a)
-			if err != nil {
-				panic(vm.Errorf("io.output: %s", err.Error()))
-			}
-			defaultOut = ownFile(&fileHandle{f: f})
-		default:
-			h := handleFrom(a)
-			if h == nil {
-				panic(vm.Errorf("io.output: expected file or filename"))
-			}
-			defaultOut = h
-		}
-		return []vm.Value{newFileTable(defaultOut)}
+		return []vm.Value{nil}
 	})
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	redirect := func(name string, current **fileHandle, open func(string) (*os.File, error)) {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			if len(args) == 0 || args[0] == nil {
+				return []vm.Value{(*current).table}
+			}
+			if path, ok := args[0].(string); ok {
+				f, err := open(path)
+				if err != nil {
+					panic(vm.Errorf("io.%s: %s", name, err.Error()))
+				}
+				*current = openHandle(f)
+			} else if h := handleFrom(args[0]); h != nil {
+				*current = h
+			} else {
+				panic(vm.Errorf("io.%s: expected file or filename", name))
+			}
+			return []vm.Value{(*current).table}
+		})
+	}
+	redirect("input", &in, os.Open)
+	redirect("output", &out, os.Create)
+	return m.Table
 }
 
 func handleFrom(v vm.Value) *fileHandle {
-	t, ok := v.(*vm.Table)
-	if !ok {
-		return nil
+	if t, ok := v.(*vm.Table); ok {
+		h, _ := t.Get("__handle").(*fileHandle)
+		return h
 	}
-	raw := t.Get("__handle")
-	h, _ := raw.(*fileHandle)
-	return h
+	return nil
 }
 
 func newFileTable(h *fileHandle) *vm.Table {
-	t := vm.NewTable(0, 8)
-	t.Set("__handle", h)
-
-	methods := vm.NewTable(0, 8)
-	add := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "file:" + name, Fn: fn})
-	}
-
-	add("read", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("file:read", 1, args)
-		return readFormats(h, args, 2)
+	methods := native.NewMethods("file:")
+	methods.Method("read", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return readFormats(h, args[1:])
 	})
-	add("write", func(v *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("file:write", 1, args)
-		if h.closed {
-			return []vm.Value{nil, "file is closed"}
-		}
-		for i := 1; i < len(args); i++ {
-			if _, err := fmt.Fprint(h.f, vm.ToStringMM(v, args[i])); err != nil {
-				return []vm.Value{nil, err.Error()}
-			}
-		}
-		return []vm.Value{t}
+	methods.Method("write", func(v *vm.VM, args []vm.Value) []vm.Value {
+		return h.write(v, args[1:])
 	})
-	add("lines", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("file:lines", 1, args)
+	methods.Method("lines", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		if h.br == nil {
 			panic(vm.Errorf("file:lines: file is not readable"))
 		}
-		iter := &vm.GoFunc{Name: "file:lines:iter", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-			if h.closed {
-				return []vm.Value{nil}
-			}
-			line, err := h.br.ReadString('\n')
-			if err != nil && line == "" {
-				return []vm.Value{nil}
-			}
-			line = strings.TrimRight(line, "\n")
-			line = strings.TrimRight(line, "\r")
-			return []vm.Value{line}
-		}}
-		return []vm.Value{iter}
+		return linesIter("file:lines:iter", h, args[1:], false)
 	})
-	add("seek", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("file:seek", 1, args)
-		whence := "cur"
-		offset := int64(0)
-		if len(args) >= 2 {
-			if s, ok := args[1].(string); ok {
-				whence = s
-			}
-		}
-		if len(args) >= 3 {
-			offset = vm.IntArg("file:seek", 3, args)
-		}
-		var w int
-		switch whence {
-		case "set":
-			w = io.SeekStart
-		case "cur":
-			w = io.SeekCurrent
-		case "end":
-			w = io.SeekEnd
-		default:
+	methods.Method("seek", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		whence := vm.OptString("file:seek", 2, args, "cur")
+		w, ok := map[string]int{"set": io.SeekStart, "cur": io.SeekCurrent, "end": io.SeekEnd}[whence]
+		if !ok {
 			return []vm.Value{nil, "invalid whence: " + whence}
 		}
-		pos, err := h.f.Seek(offset, w)
+		pos, err := h.seek(vm.OptInt("file:seek", 3, args, 0), w)
 		if err != nil {
 			return []vm.Value{nil, err.Error()}
 		}
-		if h.br != nil {
-			h.br.Reset(h.f)
-		}
 		return []vm.Value{pos}
 	})
-	add("flush", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("file:flush", 1, args)
-		if h.closed || h.isStd {
-			return []vm.Value{t}
-		}
-		if err := h.f.Sync(); err != nil {
-			return []vm.Value{nil, err.Error()}
-		}
-		return []vm.Value{t}
-	})
-	add("close", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("file:close", 1, args)
-		return closeHandle(h)
-	})
+	methods.Method("flush", func(*vm.VM, []vm.Value) []vm.Value { return h.flush() })
+	methods.Method("close", func(*vm.VM, []vm.Value) []vm.Value { return h.close() })
 
-	mt := vm.NewTable(0, 2)
-	mt.Set("__index", methods)
+	t, mt := methods.Object()
+	t.Set("__handle", h)
 	// `local f <close> = io.open(path)`: Lua 5.4 file handles close when
 	// their to-be-closed variable goes out of scope. A handle the script
 	// already closed explicitly is left alone, so this never raises.
-	mt.Set("__close", &vm.GoFunc{Name: "file:__close", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if !h.closed && !h.isStd {
-			closeHandle(h)
+	mt.Add("__close", func(*vm.VM, []vm.Value) []vm.Value {
+		if !h.closed {
+			h.close()
 		}
 		return nil
-	}})
-	t.SetMetatable(mt)
-	return t
+	})
+	return t.Table
 }
 
-func readFormats(h *fileHandle, args []vm.Value, argStart int) []vm.Value {
+// seek moves relative to what the script has consumed, which is behind the
+// file's own offset by whatever sits in the read buffer.
+func (h *fileHandle) seek(offset int64, whence int) (int64, error) {
+	if h.br != nil && whence == io.SeekCurrent {
+		offset -= int64(h.br.Buffered())
+	}
+	pos, err := h.f.Seek(offset, whence)
+	if err == nil && h.br != nil {
+		h.br.Reset(h.f)
+	}
+	return pos, err
+}
+
+func (h *fileHandle) write(v *vm.VM, values []vm.Value) []vm.Value {
+	if h.closed {
+		return []vm.Value{nil, "file is closed"}
+	}
+	if h.br != nil && h.br.Buffered() > 0 {
+		if _, err := h.seek(0, io.SeekCurrent); err != nil {
+			return []vm.Value{nil, err.Error()}
+		}
+	}
+	for _, value := range values {
+		if _, err := h.f.WriteString(vm.ToStringMM(v, value)); err != nil {
+			return []vm.Value{nil, err.Error()}
+		}
+	}
+	return []vm.Value{h.table}
+}
+
+func (h *fileHandle) flush() []vm.Value {
+	if !h.closed && !h.isStd {
+		if err := h.f.Sync(); err != nil {
+			return []vm.Value{nil, err.Error()}
+		}
+	}
+	return []vm.Value{h.table}
+}
+
+func (h *fileHandle) close() []vm.Value {
+	switch {
+	case h.closed:
+		return []vm.Value{nil, "file is already closed"}
+	case h.isStd:
+		return []vm.Value{true}
+	}
+	err := h.f.Close()
+	h.closed = true
+	if h.removeOnClose {
+		_ = os.Remove(h.f.Name())
+	}
+	if err != nil {
+		return []vm.Value{nil, err.Error()}
+	}
+	return []vm.Value{true}
+}
+
+func linesIter(name string, h *fileHandle, formats []vm.Value, closeAtEOF bool) []vm.Value {
+	return []vm.Value{&vm.GoFunc{Name: name, Fn: func(*vm.VM, []vm.Value) []vm.Value {
+		if h.closed {
+			return []vm.Value{nil}
+		}
+		res := readFormats(h, formats)
+		if closeAtEOF && res[0] == nil {
+			h.close()
+		}
+		return res
+	}}}
+}
+
+// readFormats reads one value per format, stopping with a nil at the first
+// that fails.
+func readFormats(h *fileHandle, formats []vm.Value) []vm.Value {
 	if h.closed {
 		return []vm.Value{nil, "file is closed"}
 	}
 	if h.br == nil {
 		return []vm.Value{nil, "file is not readable"}
 	}
-	formats := args[argStart-1:]
 	if len(formats) == 0 {
 		formats = []vm.Value{"l"}
 	}
 	out := make([]vm.Value, 0, len(formats))
 	for _, f := range formats {
-		switch fv := f.(type) {
-		case string:
-			fmtStr := strings.TrimPrefix(fv, "*")
-			switch fmtStr {
-			case "l":
-				line, err := h.br.ReadString('\n')
-				if err != nil && line == "" {
-					out = append(out, nil)
-					return out
-				}
-				line = strings.TrimRight(line, "\n")
-				line = strings.TrimRight(line, "\r")
-				out = append(out, line)
-			case "L":
-				line, err := h.br.ReadString('\n')
-				if err != nil && line == "" {
-					out = append(out, nil)
-					return out
-				}
-				out = append(out, line)
-			case "a":
-				var b strings.Builder
-				buf := make([]byte, 4096)
-				for {
-					n, err := h.br.Read(buf)
-					if n > 0 {
-						b.Write(buf[:n])
-					}
-					if err != nil {
-						break
-					}
-				}
-				out = append(out, b.String())
-			case "n":
-				if err := skipSpaces(h.br); err != nil {
-					out = append(out, nil)
-					return out
-				}
-				num, err := readNumber(h.br)
-				if err != nil {
-					out = append(out, nil)
-					return out
-				}
-				out = append(out, num)
-			default:
-				panic(vm.Errorf("io.read: invalid format %q", fv))
-			}
-		default:
-			n, ok := vm.ToInteger(fv)
-			if !ok {
-				panic(vm.Errorf("io.read: invalid format"))
-			}
-			if n < 0 {
-				panic(vm.Errorf("io.read: invalid format (negative count)"))
-			}
-			if n == 0 {
-				out = append(out, "")
-				continue
-			}
-			data, err := io.ReadAll(io.LimitReader(h.br, n))
-			if err != nil {
-				panic(vm.Errorf("io.read: %s", err.Error()))
-			}
-			if len(data) == 0 {
-				out = append(out, nil)
-				return out
-			}
-			out = append(out, string(data))
+		v := readFormat(h.br, f)
+		out = append(out, v)
+		if v == nil {
+			break
 		}
 	}
 	return out
 }
 
-func closeHandle(h *fileHandle) []vm.Value {
-	if h.closed {
-		return []vm.Value{nil, "file is already closed"}
+func readFormat(br *bufio.Reader, format vm.Value) vm.Value {
+	if s, ok := format.(string); ok {
+		switch strings.TrimPrefix(s, "*") {
+		case "l", "L":
+			line, err := br.ReadString('\n')
+			if err != nil && line == "" {
+				return nil
+			}
+			if !strings.HasSuffix(s, "L") {
+				line = strings.TrimRight(strings.TrimSuffix(line, "\n"), "\r")
+			}
+			return line
+		case "a":
+			data, _ := io.ReadAll(br)
+			return string(data)
+		case "n":
+			return readNumber(br)
+		}
+		panic(vm.Errorf("io.read: invalid format %q", s))
 	}
-	if h.isStd {
-		return []vm.Value{true}
+	n, ok := vm.ToInteger(format)
+	if !ok {
+		panic(vm.Errorf("io.read: invalid format"))
 	}
-	if err := h.f.Close(); err != nil {
-		return []vm.Value{nil, err.Error()}
+	if n < 0 {
+		panic(vm.Errorf("io.read: invalid format (negative count)"))
 	}
-	h.closed = true
-	return []vm.Value{true}
+	if n == 0 { // a test for end of file
+		if _, err := br.Peek(1); err != nil {
+			return nil
+		}
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(br, n))
+	if err != nil {
+		panic(vm.Errorf("io.read: %s", err.Error()))
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	return string(data)
 }
 
 func openMode(path, mode string) (*os.File, error) {
-	mode = strings.TrimSuffix(mode, "b")
-	var flag int
-	switch mode {
-	case "r":
-		flag = os.O_RDONLY
-	case "w":
-		flag = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-	case "a":
-		flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
-	case "r+":
-		flag = os.O_RDWR
-	case "w+":
-		flag = os.O_RDWR | os.O_CREATE | os.O_TRUNC
-	case "a+":
-		flag = os.O_RDWR | os.O_CREATE | os.O_APPEND
-	default:
-		return nil, fmt.Errorf("invalid mode: %q", mode)
+	flag, ok := map[string]int{
+		"r":  os.O_RDONLY,
+		"w":  os.O_WRONLY | os.O_CREATE | os.O_TRUNC,
+		"a":  os.O_WRONLY | os.O_CREATE | os.O_APPEND,
+		"r+": os.O_RDWR,
+		"w+": os.O_RDWR | os.O_CREATE | os.O_TRUNC,
+		"a+": os.O_RDWR | os.O_CREATE | os.O_APPEND,
+	}[strings.TrimSuffix(mode, "b")]
+	if !ok {
+		return nil, fmt.Errorf("invalid mode: %q", strings.TrimSuffix(mode, "b"))
 	}
 	return os.OpenFile(path, flag, 0644)
 }
 
-func skipSpaces(br *bufio.Reader) error {
-	for {
-		b, err := br.ReadByte()
-		if err != nil {
-			return err
-		}
-		if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
-			return br.UnreadByte()
-		}
-	}
-}
+// maxNumeral is Lua's own limit on how much text a "n" read consumes.
+const maxNumeral = 200
 
-func readNumber(br *bufio.Reader) (vm.Value, error) {
-	var b strings.Builder
-	saw := false
-	for {
+// readNumber consumes the longest prefix that looks like a Lua numeral and
+// returns its value, or nil if that prefix is not one.
+func readNumber(br *bufio.Reader) vm.Value {
+	var text []byte
+	accept := func(set string) bool {
 		c, err := br.ReadByte()
 		if err != nil {
-			break
+			return false
 		}
-		if (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E' {
-			b.WriteByte(c)
-			saw = true
-			continue
+		if len(text) >= maxNumeral || strings.IndexByte(set, c) < 0 {
+			_ = br.UnreadByte()
+			return false
 		}
-		_ = br.UnreadByte()
-		break
+		text = append(text, c)
+		return true
 	}
-	if !saw {
-		return nil, fmt.Errorf("no number")
+	for accept(" \t\n\r\f\v") {
+		text = text[:0]
 	}
-	s := b.String()
-	if strings.ContainsAny(s, ".eE") {
-		var f float64
-		if _, err := fmt.Sscanf(s, "%g", &f); err != nil {
-			return nil, err
+	digits, exponent := "0123456789", "eE"
+	accept("+-")
+	if accept("0") && accept("xX") {
+		digits, exponent = digits+"abcdefABCDEF", "pP"
+	}
+	run := func(set string) {
+		for accept(set) {
 		}
-		return f, nil
 	}
-	var i int64
-	if _, err := fmt.Sscanf(s, "%d", &i); err != nil {
-		return nil, err
+	run(digits)
+	if accept(".") {
+		run(digits)
 	}
-	return i, nil
+	if accept(exponent) {
+		accept("+-")
+		run("0123456789")
+	}
+	i, f, isInt, ok := vm.ToNumber(string(text))
+	switch {
+	case !ok:
+		return nil
+	case isInt:
+		return i
+	}
+	return f
 }

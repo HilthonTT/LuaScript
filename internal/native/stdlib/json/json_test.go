@@ -1,6 +1,7 @@
 package json_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -99,6 +100,19 @@ func TestEncodeRejectsUnencodableValues(t *testing.T) {
 	}
 	if strings.Contains(msg, "0x") {
 		t.Errorf("encode error leaked a pointer: %q", msg)
+	}
+}
+
+func TestDecodeOutOfRangeNumbers(t *testing.T) {
+	v := runJSON(t, `
+		local json = require("json")
+		big, small = json.decode("1e400"), json.decode("-1e400")
+	`)
+	if got := v.Globals.Get("big"); got != math.Inf(1) {
+		t.Errorf("decode(1e400) = %v (%T), want inf", got, got)
+	}
+	if got := v.Globals.Get("small"); got != math.Inf(-1) {
+		t.Errorf("decode(-1e400) = %v (%T), want -inf", got, got)
 	}
 }
 

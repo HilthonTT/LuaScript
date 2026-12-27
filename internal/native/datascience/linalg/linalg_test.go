@@ -82,3 +82,23 @@ func TestInverseAndSolve(t *testing.T) {
 		t.Fatal("expected singular matrix to fail inverse")
 	}
 }
+
+// Each of these allocated terabytes, which kills the process.
+func TestDimensionLimits(t *testing.T) {
+	raises := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: no error", name)
+			}
+		}()
+		fn()
+	}
+	raises("zeros(1e11, 0)", func() { checkDims("linalg.zeros", 100_000_000_000, 0) })
+	raises("zeros(0, 1e11)", func() { checkDims("linalg.zeros", 0, 100_000_000_000) })
+	raises("matmul(n x 1, 1 x n)", func() {
+		column := filled(1<<14, 1, 1)
+		_, _ = matmul(column, transpose(column))
+	})
+	checkDims("linalg.zeros", 1<<13, 1<<13)
+}

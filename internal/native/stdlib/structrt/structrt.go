@@ -4,16 +4,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 const defineGlobalName = "__struct_define"
 
 func RegisterStructRT(v *vm.VM) {
-	v.SetGlobal(defineGlobalName, &vm.GoFunc{
-		Name: defineGlobalName,
-		Fn:   defineStruct,
-	})
+	v.SetGlobal(defineGlobalName, &vm.GoFunc{Name: defineGlobalName, Fn: defineStruct})
 }
 
 func defineStruct(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -34,7 +32,7 @@ func defineStruct(_ *vm.VM, args []vm.Value) []vm.Value {
 	classMeta.Set("__type", name)
 	classMeta.Set("__call", &vm.GoFunc{
 		Name: name,
-		Fn:   makeConstructor(name, fields, instanceMeta),
+		Fn:   makeConstructor(fields, instanceMeta),
 	})
 	classMeta.Set("__tostring", &vm.GoFunc{
 		Name: name + ".__tostring",
@@ -47,7 +45,7 @@ func defineStruct(_ *vm.VM, args []vm.Value) []vm.Value {
 	return []vm.Value{class}
 }
 
-func makeConstructor(_ string, fields []string, meta *vm.Table) func(*vm.VM, []vm.Value) []vm.Value {
+func makeConstructor(fields []string, meta *vm.Table) func(*vm.VM, []vm.Value) []vm.Value {
 	return func(_ *vm.VM, args []vm.Value) []vm.Value {
 		if len(args) > 0 {
 			args = args[1:]
@@ -94,10 +92,7 @@ func instanceMetatable(name string, fields []string, class *vm.Table) *vm.Table 
 	mt.Set("__tostring", &vm.GoFunc{
 		Name: name + ".__tostring",
 		Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
-			var self *vm.Table
-			if len(a) > 0 {
-				self, _ = a[0].(*vm.Table)
-			}
+			self, _ := native.Arg(a, 1).(*vm.Table)
 			if self == nil {
 				return []vm.Value{name + "{}"}
 			}

@@ -19,82 +19,58 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterCryptoPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "crypto", cryptoLoader)
-}
-
-func cryptoLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := newCrypto()
-	mod.Set("VERSION", "0.1.0")
-	return []vm.Value{mod}
+	native.Preload(v, "crypto", newCrypto)
 }
 
 func newCrypto() *vm.Table {
-	m := vm.NewTable(0, 2)
-	methods := vm.NewTable(0, 12)
+	methods := native.NewMethods("crypto:")
 
-	hashFn := func(name string, sum func([]byte) string) {
-		methods.Set(name, &vm.GoFunc{Name: "crypto:" + name, Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-			s := vm.StringArg("crypto."+name, 1, args)
-			return []vm.Value{sum([]byte(s))}
-		}})
+	for name, newHash := range map[string]func() hash.Hash{
+		"md5":    md5.New,
+		"sha1":   sha1.New,
+		"sha3":   func() hash.Hash { return sha3.New256() },
+		"sha256": sha256.New,
+		"sha512": sha512.New,
+	} {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			h := newHash()
+			h.Write([]byte(vm.StringArg("crypto."+name, 1, args)))
+			return []vm.Value{hex.EncodeToString(h.Sum(nil))}
+		})
 	}
-	hashFn("md5", func(b []byte) string {
-		h := md5.Sum(b)
-		return hex.EncodeToString(h[:])
-	})
-	hashFn("sha1", func(b []byte) string {
-		h := sha1.Sum(b)
-		return hex.EncodeToString(h[:])
-	})
-	hashFn("sha3", func(b []byte) string {
-		h := sha3.Sum256(b)
-		return hex.EncodeToString(h[:])
-	})
-	hashFn("sha256", func(b []byte) string {
-		h := sha256.Sum256(b)
-		return hex.EncodeToString(h[:])
-	})
-	hashFn("sha512", func(b []byte) string {
-		h := sha512.Sum512(b)
-		return hex.EncodeToString(h[:])
-	})
 
-	methods.Set("hmac_sha256", &vm.GoFunc{Name: "crypto:hmac_sha256", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("hmac_sha256", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		key := vm.StringArg("crypto.hmac_sha256", 1, args)
 		msg := vm.StringArg("crypto.hmac_sha256", 2, args)
-		mac := hmac.New(sha256.New, []byte(key))
-		mac.Write([]byte(msg))
-		return []vm.Value{hex.EncodeToString(mac.Sum(nil))}
-	}})
+		return []vm.Value{hex.EncodeToString(sign(sha256.New, key, msg))}
+	})
 
-	methods.Set("hmac", &vm.GoFunc{Name: "crypto:hmac", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("hmac", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		alg := vm.StringArg("crypto.hmac", 1, args)
 		key := vm.StringArg("crypto.hmac", 2, args)
 		msg := vm.StringArg("crypto.hmac", 3, args)
-		mac := hmac.New(hashByName("crypto.hmac", alg), []byte(key))
-		mac.Write([]byte(msg))
-		return []vm.Value{hex.EncodeToString(mac.Sum(nil))}
-	}})
+		return []vm.Value{hex.EncodeToString(sign(hashByName("crypto.hmac", alg), key, msg))}
+	})
 
-	methods.Set("password_hash", &vm.GoFunc{Name: "crypto:password_hash", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("password_hash", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		password := vm.StringArg("crypto.password_hash", 1, args)
 		p := defaultArgonParams()
 		if len(args) >= 2 && args[1] != nil {
 			p = argonParamsFrom(vm.TableArg("crypto.password_hash", 2, args), p)
 		}
 		salt := make([]byte, p.saltLen)
-		if _, err := rand.Read(salt); err != nil {
-			panic(vm.Errorf("crypto.password_hash: %s", err.Error()))
-		}
+		_, err := rand.Read(salt)
+		native.Must("crypto.password_hash", err)
 		return []vm.Value{encodeArgon(p, salt,
 			argon2.IDKey([]byte(password), salt, p.time, p.memory, p.threads, p.keyLen))}
-	}})
+	})
 
-	methods.Set("password_verify", &vm.GoFunc{Name: "crypto:password_verify", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("password_verify", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		password := vm.StringArg("crypto.password_verify", 1, args)
 		encoded := vm.StringArg("crypto.password_verify", 2, args)
 		p, salt, want, ok := decodeArgon(encoded)
@@ -103,9 +79,9 @@ func newCrypto() *vm.Table {
 		}
 		got := argon2.IDKey([]byte(password), salt, p.time, p.memory, p.threads, uint32(len(want)))
 		return []vm.Value{subtle.ConstantTimeCompare(got, want) == 1}
-	}})
+	})
 
-	methods.Set("pbkdf2", &vm.GoFunc{Name: "crypto:pbkdf2", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("pbkdf2", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		password := vm.StringArg("crypto.pbkdf2", 1, args)
 		salt := vm.StringArg("crypto.pbkdf2", 2, args)
 		iter := vm.IntArg("crypto.pbkdf2", 3, args)
@@ -119,25 +95,21 @@ func newCrypto() *vm.Table {
 				maxDerivedKeyLen, keyLen))
 		}
 		key, err := pbkdf2.Key(hashByName("crypto.pbkdf2", alg), password, []byte(salt), int(iter), int(keyLen))
-		if err != nil {
-			panic(vm.Errorf("crypto.pbkdf2: %s", err.Error()))
-		}
+		native.Must("crypto.pbkdf2", err)
 		return []vm.Value{string(key)}
-	}})
+	})
 
-	methods.Set("random_int", &vm.GoFunc{Name: "crypto:random_int", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("random_int", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		n := vm.IntArg("crypto.random_int", 1, args)
 		if n < 1 {
 			panic(vm.Errorf("crypto.random_int: bound must be >= 1, got %d", n))
 		}
 		v, err := rand.Int(rand.Reader, big.NewInt(n))
-		if err != nil {
-			panic(vm.Errorf("crypto.random_int: %s", err.Error()))
-		}
+		native.Must("crypto.random_int", err)
 		return []vm.Value{v.Int64()}
-	}})
+	})
 
-	methods.Set("hmac_verify", &vm.GoFunc{Name: "crypto:hmac_verify", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("hmac_verify", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		key := vm.StringArg("crypto.hmac_verify", 1, args)
 		msg := vm.StringArg("crypto.hmac_verify", 2, args)
 		expectedHex := vm.StringArg("crypto.hmac_verify", 3, args)
@@ -145,60 +117,57 @@ func newCrypto() *vm.Table {
 		if err != nil {
 			return []vm.Value{false}
 		}
-		mac := hmac.New(sha256.New, []byte(key))
-		mac.Write([]byte(msg))
-		return []vm.Value{hmac.Equal(mac.Sum(nil), expected)}
-	}})
+		return []vm.Value{hmac.Equal(sign(sha256.New, key, msg), expected)}
+	})
 
-	methods.Set("constant_time_equal", &vm.GoFunc{Name: "crypto:constant_time_equal", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("constant_time_equal", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := vm.StringArg("crypto.constant_time_equal", 1, args)
 		b := vm.StringArg("crypto.constant_time_equal", 2, args)
-		if len(a) != len(b) {
-			return []vm.Value{false}
-		}
 		return []vm.Value{subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1}
-	}})
+	})
 
 	codecFn := func(family string, encode func([]byte) string, decode func(string) ([]byte, error)) {
 		encName := family + "_encode"
 		decName := family + "_decode"
-		methods.Set(encName, &vm.GoFunc{Name: "crypto:" + encName, Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+		methods.Add(encName, func(_ *vm.VM, args []vm.Value) []vm.Value {
 			s := vm.StringArg("crypto."+encName, 1, args)
 			return []vm.Value{encode([]byte(s))}
-		}})
-		methods.Set(decName, &vm.GoFunc{Name: "crypto:" + decName, Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+		})
+		methods.Add(decName, func(_ *vm.VM, args []vm.Value) []vm.Value {
 			s := vm.StringArg("crypto."+decName, 1, args)
 			out, err := decode(s)
 			if err != nil {
 				panic(vm.Errorf("crypto.%s: %s", decName, err.Error()))
 			}
 			return []vm.Value{string(out)}
-		}})
+		})
 	}
 	codecFn("base64", base64.StdEncoding.EncodeToString, base64.StdEncoding.DecodeString)
 	codecFn("hex", hex.EncodeToString, hex.DecodeString)
 	codecFn("base64url", base64.RawURLEncoding.EncodeToString, decodeBase64URL)
 
-	methods.Set("random_bytes", &vm.GoFunc{Name: "crypto:random_bytes", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("random_bytes", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		n := vm.IntArg("crypto.random_bytes", 1, args)
 		const maxRandomBytes = 64 * 1024 * 1024
 		if n < 0 || n > maxRandomBytes {
 			panic(vm.Errorf("crypto.random_bytes: count must be between 0 and %d, got %d", int64(maxRandomBytes), n))
 		}
 		buf := make([]byte, n)
-		if _, err := rand.Read(buf); err != nil {
-			panic(vm.Errorf("crypto.random_bytes: %s", err.Error()))
-		}
+		_, err := rand.Read(buf)
+		native.Must("crypto.random_bytes", err)
 		return []vm.Value{string(buf)}
-	}})
+	})
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	return methods.Module("0.1.0").Table
 }
 
 const maxDerivedKeyLen = 1 << 20
+
+func sign(newHash func() hash.Hash, key, msg string) []byte {
+	mac := hmac.New(newHash, []byte(key))
+	mac.Write([]byte(msg))
+	return mac.Sum(nil)
+}
 
 func hashByName(site, name string) func() hash.Hash {
 	switch strings.ToLower(name) {

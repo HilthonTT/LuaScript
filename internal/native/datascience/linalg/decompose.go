@@ -1,6 +1,9 @@
 package linalg
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 const tol = 1e-12
 
@@ -9,7 +12,7 @@ func cholesky(a [][]float64) ([][]float64, bool) {
 	if !isSymmetric(a) {
 		return nil, false
 	}
-	l := zeroMatrix(n, n)
+	l := filled(n, n, 0)
 	for i := range n {
 		for j := 0; j <= i; j++ {
 			s := 0.0
@@ -32,8 +35,8 @@ func cholesky(a [][]float64) ([][]float64, bool) {
 
 func qrDecompose(a [][]float64) (q, r [][]float64, ok bool) {
 	m, n := len(a), cols(a)
-	q = zeroMatrix(m, n)
-	r = zeroMatrix(n, n)
+	q = filled(m, n, 0)
+	r = filled(n, n, 0)
 
 	v := make([][]float64, n)
 	for j := range n {
@@ -129,7 +132,7 @@ func rank(a [][]float64) int {
 func eigenSymmetric(a [][]float64) ([]float64, [][]float64) {
 	n := len(a)
 	m := copyMatrix(a)
-	v := identityMatrix(n)
+	v := identity(n)
 
 	const maxSweeps = 100
 	for sweep := 0; sweep < maxSweeps; sweep++ {
@@ -226,26 +229,10 @@ func isSymmetric(a [][]float64) bool {
 	return true
 }
 
-func zeroMatrix(rows, columns int) [][]float64 {
-	m := make([][]float64, rows)
-	for i := range m {
-		m[i] = make([]float64, columns)
-	}
-	return m
-}
-
-func identityMatrix(n int) [][]float64 {
-	m := zeroMatrix(n, n)
-	for i := range n {
-		m[i][i] = 1
-	}
-	return m
-}
-
 func copyMatrix(a [][]float64) [][]float64 {
 	m := make([][]float64, len(a))
 	for i, row := range a {
-		m[i] = append([]float64(nil), row...)
+		m[i] = slices.Clone(row)
 	}
 	return m
 }

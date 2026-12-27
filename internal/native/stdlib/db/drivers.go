@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -35,39 +34,17 @@ func resolveDriver(name string) (string, error) {
 }
 
 func availableDrivers() []string {
-	out := append([]string(nil), sql.Drivers()...)
-	sort.Strings(out)
-	return out
-}
-
-type placeholderStyle int
-
-const (
-	stylePositional placeholderStyle = iota
-	styleDollar
-	styleAtP
-)
-
-func styleFor(driver string) placeholderStyle {
-	switch driver {
-	case "postgres", "pgx":
-		return styleDollar
-	case "sqlserver", "mssql":
-		return styleAtP
-	default:
-		return stylePositional
-	}
+	return slices.Sorted(slices.Values(sql.Drivers()))
 }
 
 func placeholder(driver string, n int) string {
-	switch styleFor(driver) {
-	case styleDollar:
+	switch driver {
+	case "postgres", "pgx":
 		return "$" + strconv.Itoa(n)
-	case styleAtP:
+	case "sqlserver", "mssql":
 		return "@p" + strconv.Itoa(n)
-	default:
-		return "?"
 	}
+	return "?"
 }
 
 func isSQLite(driver string) bool {

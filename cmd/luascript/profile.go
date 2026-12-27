@@ -20,12 +20,8 @@ func runProfile(argv []string) int {
 	memOut := fs.String("mem", "", "write heap profile to this path ('' to disable)")
 	count := fs.Int("count", 1, "run the script this many times under profiling (≥1)")
 	memStats := fs.Bool("mem-stats", false, "print a memory-stats summary after the run")
-	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(argv); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, argv); !ok {
+		return code
 	}
 	args := fs.Args()
 	if len(args) != 1 {
@@ -40,13 +36,11 @@ func runProfile(argv []string) int {
 	path := args[0]
 	src, err := os.ReadFile(path)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "luascript profile:", err)
-		return 1
+		return fail("luascript profile:", err)
 	}
 	chunks, err := compiler.CompileToInstructions(string(src), parser.NormalMode)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "luascript profile:", err)
-		return 1
+		return fail("luascript profile:", err)
 	}
 	if len(chunks) > 0 {
 		chunks[0].SetSource(path)
@@ -71,8 +65,7 @@ func runProfile(argv []string) int {
 	}
 
 	if runErr != nil {
-		fmt.Fprintln(os.Stderr, "luascript profile:", runErr)
-		return 1
+		return fail("luascript profile:", runErr)
 	}
 
 	fmt.Fprintf(os.Stderr, "luascript profile: %d run(s) in %v\n", *count, elapsed)

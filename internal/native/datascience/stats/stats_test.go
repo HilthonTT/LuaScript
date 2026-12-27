@@ -3,6 +3,8 @@ package stats
 import (
 	"math"
 	"testing"
+
+	"github.com/hilthontt/luascript/v3/internal/native"
 )
 
 func approx(t *testing.T, got, want, tol float64, name string) {
@@ -14,7 +16,7 @@ func approx(t *testing.T, got, want, tol float64, name string) {
 
 func TestCentralTendency(t *testing.T) {
 	xs := []float64{2, 4, 4, 4, 5, 5, 7, 9}
-	approx(t, mean(xs), 5, 1e-9, "mean")
+	approx(t, native.Meanf(xs), 5, 1e-9, "mean")
 	approx(t, median(xs), 4.5, 1e-9, "median")
 	approx(t, mode(xs), 4, 1e-9, "mode")
 }
@@ -23,17 +25,17 @@ func TestSpread(t *testing.T) {
 	xs := []float64{2, 4, 4, 4, 5, 5, 7, 9}
 	approx(t, pstddev(xs), 2.0, 1e-9, "pstddev")
 	approx(t, pvariance(xs), 4.0, 1e-9, "pvariance")
-	approx(t, variance(xs), 32.0/7.0, 1e-9, "variance")
+	approx(t, native.Variancef(xs), 32.0/7.0, 1e-9, "variance")
 	approx(t, rangeOf(xs), 7, 1e-9, "range")
 }
 
 func TestQuantiles(t *testing.T) {
 	xs := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-	s := sortedCopy(xs)
-	approx(t, quantileSorted(s, 0), 1, 1e-9, "q0")
-	approx(t, quantileSorted(s, 1), 10, 1e-9, "q1.0")
-	approx(t, quantileSorted(s, 0.5), 5.5, 1e-9, "median")
-	approx(t, quantileSorted(s, 0.25), 3.25, 1e-9, "q0.25")
+	s := native.SortedCopy(xs)
+	approx(t, native.Quantile(s, 0), 1, 1e-9, "q0")
+	approx(t, native.Quantile(s, 1), 10, 1e-9, "q1.0")
+	approx(t, native.Quantile(s, 0.5), 5.5, 1e-9, "median")
+	approx(t, native.Quantile(s, 0.25), 3.25, 1e-9, "q0.25")
 	approx(t, iqr(xs), 4.5, 1e-9, "iqr")
 }
 
@@ -49,8 +51,8 @@ func TestRelationships(t *testing.T) {
 func TestTransforms(t *testing.T) {
 	xs := []float64{1, 2, 3, 4, 5}
 	z := zscore(xs)
-	approx(t, mean(z), 0, 1e-9, "zscore mean")
-	approx(t, stddev(z), 1, 1e-9, "zscore stddev")
+	approx(t, native.Meanf(z), 0, 1e-9, "zscore mean")
+	approx(t, native.Stddevf(z), 1, 1e-9, "zscore stddev")
 
 	n := normalize(xs)
 	approx(t, n[0], 0, 1e-9, "normalize min")

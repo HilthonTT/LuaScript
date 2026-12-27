@@ -1,20 +1,26 @@
 package classification
 
-import "github.com/hilthontt/luascript/v3/internal/vm"
+import (
+	"github.com/hilthontt/luascript/v3/internal/native"
+	"github.com/hilthontt/luascript/v3/internal/vm"
+)
 
 func RegisterClassificationPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "classification", classificationLoader)
+	native.Preload(v, "classification", func() *vm.Table {
+		mod := native.NewMethods("classification.")
+		mod.Set("VERSION", "0.1.0")
+		mod.Add("naivebayes", newNaiveBayes)
+		mod.Add("knn", newKNNObject)
+		mod.Add("perceptron", newPerceptronObject)
+		mod.Add("logistic", newLogisticObject)
+		mod.Add("svm", newSVMObject)
+		return mod.Table
+	})
 }
 
-func classificationLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := vm.NewTable(0, 6)
-	mod.Set("VERSION", "0.1.0")
-	mod.Set("naivebayes", &vm.GoFunc{Name: "classification.naivebayes", Fn: newNaiveBayes})
-	mod.Set("knn", &vm.GoFunc{Name: "classification.knn", Fn: newKNNObject})
-	mod.Set("perceptron", &vm.GoFunc{Name: "classification.perceptron", Fn: newPerceptronObject})
-	mod.Set("logistic", &vm.GoFunc{Name: "classification.logistic", Fn: newLogisticObject})
-	mod.Set("svm", &vm.GoFunc{Name: "classification.svm", Fn: newSVMObject})
-	return []vm.Value{mod}
+func object(methods native.Methods) *vm.Table {
+	obj, _ := methods.Object()
+	return obj.Table
 }
 
 func newNaiveBayes(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -37,19 +43,13 @@ func newNaiveBayes(_ *vm.VM, args []vm.Value) []vm.Value {
 		panic(vm.Errorf("classification.naivebayes: provide at least two class names"))
 	}
 
-	var clf *Classifier
-	if tfidf {
-		clf = NewClassifierTfIdf(classes...)
-	} else {
-		clf = NewClassifier(classes...)
-	}
-	return []vm.Value{newBayesObject(clf)}
+	return []vm.Value{newBayesObject(newClassifier(tfidf, classes))}
 }
 
 func newBayesObject(clf *Classifier) *vm.Table {
-	methods := vm.NewTable(0, 6)
+	methods := native.NewMethods("naivebayes:")
 
-	methods.Set("learn", &vm.GoFunc{Name: "naivebayes:learn", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
+	methods.Add("learn", func(_ *vm.VM, a []vm.Value) []vm.Value {
 		doc := stringList("naivebayes:learn", 2, a)
 		class := Class(vm.StringArg("naivebayes:learn", 3, a))
 		if _, known := clf.datas[class]; !known {
@@ -57,177 +57,134 @@ func newBayesObject(clf *Classifier) *vm.Table {
 		}
 		clf.Learn(doc, class)
 		return nil
-	}})
+	})
 
-	methods.Set("convert", &vm.GoFunc{Name: "naivebayes:convert", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	methods.Add("convert", func(_ *vm.VM, _ []vm.Value) []vm.Value {
 		clf.ConvertTermsFreqToTfIdf()
 		return nil
-	}})
+	})
 
-	methods.Set("classify", &vm.GoFunc{Name: "naivebayes:classify", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
+	methods.Add("classify", func(_ *vm.VM, a []vm.Value) []vm.Value {
 		doc := stringList("naivebayes:classify", 2, a)
 		cls, scores, strict := clf.Classify(doc)
-		return []vm.Value{string(cls), floatsToTable(scores), strict}
-	}})
+		return []vm.Value{string(cls), native.Array(scores), strict}
+	})
 
-	methods.Set("classifyProb", &vm.GoFunc{Name: "naivebayes:classifyProb", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
+	methods.Add("classifyProb", func(_ *vm.VM, a []vm.Value) []vm.Value {
 		doc := stringList("naivebayes:classifyProb", 2, a)
 		cls, probs, strict := clf.ClassifyProb(doc)
-		return []vm.Value{string(cls), floatsToTable(probs), strict}
-	}})
+		return []vm.Value{string(cls), native.Array(probs), strict}
+	})
 
-	methods.Set("classes", &vm.GoFunc{Name: "naivebayes:classes", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		out := vm.NewTable(len(clf.Classes), 0)
+	methods.Add("classes", func(_ *vm.VM, _ []vm.Value) []vm.Value {
+		names := make([]string, len(clf.Classes))
 		for i, c := range clf.Classes {
-			out.Set(int64(i+1), string(c))
+			names[i] = string(c)
 		}
-		return []vm.Value{out}
-	}})
+		return []vm.Value{native.Array(names)}
+	})
 
-	methods.Set("learned", &vm.GoFunc{Name: "naivebayes:learned", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(clf.Learned())}
-	}})
+	methods.Add("learned", func(_ *vm.VM, _ []vm.Value) []vm.Value {
+		return []vm.Value{int64(clf.learned)}
+	})
 
-	return withMethods(methods)
+	return object(methods)
 }
 
 func newKNNObject(_ *vm.VM, args []vm.Value) []vm.Value {
-	k := int(vm.OptInt("classification.knn", 1, args, 3))
-	model := NewKNN(k)
-	return []vm.Value{newNumericObject("knn", model.Fit, model.Predict, nil)}
+	model := NewKNN(int(vm.OptInt("classification.knn", 1, args, 3)))
+	return []vm.Value{object(numericMethods("knn", 1, model.Fit, queries{"predict": label(model.Predict)}))}
 }
 
 func newPerceptronObject(_ *vm.VM, args []vm.Value) []vm.Value {
-	opts := optTable(args, 1)
-	lr := optFloat(opts, "lr", 0.1)
-	epochs := int(optInt(opts, "epochs", 50))
-	model := NewPerceptron(lr, epochs)
-	return []vm.Value{newNumericObject("perceptron", model.Fit, model.Predict, nil)}
+	opts := optTable(args)
+	model := NewPerceptron(native.FloatOption(opts, "lr", 0.1), int(native.IntOption(opts, "epochs", 50)))
+	return []vm.Value{object(numericMethods("perceptron", 1, model.Fit, queries{"predict": label(model.Predict)}))}
 }
 
 func newLogisticObject(_ *vm.VM, args []vm.Value) []vm.Value {
-	opts := optTable(args, 1)
-	lr := optFloat(opts, "lr", 0.1)
-	epochs := int(optInt(opts, "epochs", 200))
-	model := NewLogisticRegression(lr, epochs)
-	return []vm.Value{newNumericObject("logistic", model.Fit, model.Predict, model.PredictProba)}
+	opts := optTable(args)
+	model := NewLogisticRegression(native.FloatOption(opts, "lr", 0.1), int(native.IntOption(opts, "epochs", 200)))
+	return []vm.Value{object(numericMethods("logistic", 1, model.Fit, queries{
+		"predict":       label(model.Predict),
+		"predict_proba": func(x []float64) vm.Value { return model.PredictProba(x) },
+	}))}
 }
 
 func newSVMObject(_ *vm.VM, args []vm.Value) []vm.Value {
-	opts := optTable(args, 1)
+	opts := optTable(args)
 	model := NewSVM(SVMConfig{
-		Kernel:  ParseKernel(optString(opts, "kernel", "rbf")),
-		C:       optFloat(opts, "C", 1.0),
-		Gamma:   optFloat(opts, "gamma", 0.5),
-		Coef0:   optFloat(opts, "coef0", 0),
-		Degree:  int(optInt(opts, "degree", 3)),
-		Tol:     optFloat(opts, "tol", 1e-3),
-		MaxIter: int(optInt(opts, "maxIter", 100)),
-		Seed:    optInt(opts, "seed", 1),
+		Kernel:  ParseKernel(native.StringOption(opts, "kernel", "rbf")),
+		C:       native.FloatOption(opts, "C", 1.0),
+		Gamma:   native.FloatOption(opts, "gamma", 0.5),
+		Coef0:   native.FloatOption(opts, "coef0", 0),
+		Degree:  int(native.IntOption(opts, "degree", 3)),
+		Tol:     native.FloatOption(opts, "tol", 1e-3),
+		MaxIter: int(native.IntOption(opts, "maxIter", 100)),
+		Seed:    native.IntOption(opts, "seed", 1),
 	})
-
-	methods := vm.NewTable(0, 4)
-
-	width := -1
-
-	checkQuery := func(fn string, x []float64) {
-		if width < 0 {
-			panic(vm.Errorf("%s: model is not fitted yet", fn))
-		}
-		if len(x) != width {
-			panic(vm.Errorf("%s: expected %d features, got %d", fn, width, len(x)))
-		}
-	}
-
-	methods.Set("fit", &vm.GoFunc{Name: "svm:fit", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
-		features := tableToMatrix("svm:fit", vm.TableArg("svm:fit", 2, a))
-		labels := stringList("svm:fit", 3, a)
-		if len(features) != len(labels) {
-			panic(vm.Errorf("svm:fit: #features (%d) must equal #labels (%d)", len(features), len(labels)))
-		}
-		if len(features) < 2 {
-			panic(vm.Errorf("svm:fit: training set needs at least 2 samples, got %d", len(features)))
-		}
+	fit := func(features [][]float64, labels []string) {
+		native.CheckPairwise("svm:fit", len(features))
 		model.Fit(features, labels)
-		width = len(features[0])
-		return nil
-	}})
-
-	methods.Set("predict", &vm.GoFunc{Name: "svm:predict", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
-		x := floatList("svm:predict", 2, a)
-		checkQuery("svm:predict", x)
-		return []vm.Value{model.Predict(x)}
-	}})
-
-	methods.Set("decision_function", &vm.GoFunc{Name: "svm:decision_function", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
-		x := floatList("svm:decision_function", 2, a)
-		checkQuery("svm:decision_function", x)
-		return []vm.Value{model.DecisionFunction(x)}
-	}})
-
-	methods.Set("support_vectors", &vm.GoFunc{Name: "svm:support_vectors", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	}
+	methods := numericMethods("svm", 2, fit, queries{
+		"predict":           label(model.Predict),
+		"decision_function": func(x []float64) vm.Value { return model.DecisionFunction(x) },
+	})
+	methods.Add("support_vectors", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{int64(model.SupportVectorCount())}
-	}})
-
-	return []vm.Value{withMethods(methods)}
+	})
+	return []vm.Value{object(methods)}
 }
 
-func newNumericObject(
-	name string,
-	fit func([][]float64, []string),
-	predict func([]float64) string,
-	predictProba func([]float64) float64,
-) *vm.Table {
-	methods := vm.NewTable(0, 3)
+// queries are the methods that take one sample.
+type queries map[string]func(x []float64) vm.Value
 
+func label(predict func([]float64) string) func([]float64) vm.Value {
+	return func(x []float64) vm.Value { return predict(x) }
+}
+
+// numericMethods gives a model over numeric features its fit method and its
+// queries, which check that the model is fitted and the sample has its width.
+func numericMethods(name string, minSamples int, fit func([][]float64, []string), qs queries) native.Methods {
+	methods := native.NewMethods(name + ":")
 	width := -1
 
-	checkQuery := func(fn string, x []float64) {
-		if width < 0 {
-			panic(vm.Errorf("%s: model is not fitted yet", fn))
-		}
-		if len(x) != width {
-			panic(vm.Errorf("%s: expected %d features, got %d", fn, width, len(x)))
-		}
-	}
-
-	methods.Set("fit", &vm.GoFunc{Name: name + ":fit", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
+	methods.Add("fit", func(_ *vm.VM, a []vm.Value) []vm.Value {
 		features := tableToMatrix(name+":fit", vm.TableArg(name+":fit", 2, a))
 		labels := stringList(name+":fit", 3, a)
 		if len(features) != len(labels) {
 			panic(vm.Errorf("%s:fit: #features (%d) must equal #labels (%d)", name, len(features), len(labels)))
 		}
-		if len(features) == 0 {
-			panic(vm.Errorf("%s:fit: training set is empty", name))
+		if len(features) < minSamples {
+			if minSamples == 1 {
+				panic(vm.Errorf("%s:fit: training set is empty", name))
+			}
+			panic(vm.Errorf("%s:fit: training set needs at least %d samples, got %d", name, minSamples, len(features)))
 		}
 		fit(features, labels)
 		width = len(features[0])
 		return nil
-	}})
-
-	methods.Set("predict", &vm.GoFunc{Name: name + ":predict", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
-		x := floatList(name+":predict", 2, a)
-		checkQuery(name+":predict", x)
-		return []vm.Value{predict(x)}
-	}})
-
-	if predictProba != nil {
-		methods.Set("predict_proba", &vm.GoFunc{Name: name + ":predict_proba", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
-			x := floatList(name+":predict_proba", 2, a)
-			checkQuery(name+":predict_proba", x)
-			return []vm.Value{predictProba(x)}
-		}})
+	})
+	for method, query := range qs {
+		site := name + ":" + method
+		methods.Add(method, func(_ *vm.VM, a []vm.Value) []vm.Value {
+			x := floatList(site, 2, a)
+			if width < 0 {
+				panic(vm.Errorf("%s: model is not fitted yet", site))
+			}
+			if len(x) != width {
+				panic(vm.Errorf("%s: expected %d features, got %d", site, width, len(x)))
+			}
+			return []vm.Value{query(x)}
+		})
 	}
-
-	return withMethods(methods)
+	return methods
 }
 
-func withMethods(methods *vm.Table) *vm.Table {
-	obj := vm.NewTable(0, 1)
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	obj.SetMetatable(mt)
-	return obj
+func optTable(args []vm.Value) *vm.Table {
+	t, _ := native.Arg(args, 1).(*vm.Table)
+	return t
 }
 
 func stringList(name string, n int, args []vm.Value) []string {
@@ -284,52 +241,4 @@ func tableToMatrix(name string, t *vm.Table) [][]float64 {
 		out = append(out, vals)
 	}
 	return out
-}
-
-func floatsToTable(xs []float64) *vm.Table {
-	out := vm.NewTable(len(xs), 0)
-	for i, x := range xs {
-		out.Set(int64(i+1), x)
-	}
-	return out
-}
-
-func optTable(args []vm.Value, n int) *vm.Table {
-	if n < 1 || n > len(args) || args[n-1] == nil {
-		return nil
-	}
-	if t, ok := args[n-1].(*vm.Table); ok {
-		return t
-	}
-	return nil
-}
-
-func optFloat(opts *vm.Table, key string, dflt float64) float64 {
-	if opts == nil {
-		return dflt
-	}
-	if f, ok := vm.ToFloat(opts.Get(key)); ok {
-		return f
-	}
-	return dflt
-}
-
-func optInt(opts *vm.Table, key string, dflt int64) int64 {
-	if opts == nil {
-		return dflt
-	}
-	if i, ok := vm.ToInteger(opts.Get(key)); ok {
-		return i
-	}
-	return dflt
-}
-
-func optString(opts *vm.Table, key, dflt string) string {
-	if opts == nil {
-		return dflt
-	}
-	if s, ok := opts.Get(key).(string); ok {
-		return s
-	}
-	return dflt
 }

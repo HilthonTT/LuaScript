@@ -405,3 +405,13 @@ func TestVersionIsExposed(t *testing.T) {
 		t.Errorf("test.VERSION = %v, want %v", got, testx.Version)
 	}
 }
+
+func TestAssertNearRejectsNaN(t *testing.T) {
+	reg := runSuite(t, `
+		local t = require("test")
+		t.test("nan", function() t.assert_near(0/0, 1) end)
+		t.test("inf", function() t.assert_near(1/0, 1/0) end)
+		t.test("default eps", function() t.assert_near(1, 1, nil) end)
+	`, nil)
+	wantResults(t, reg, "fail nan", "pass inf", "pass default eps")
+}

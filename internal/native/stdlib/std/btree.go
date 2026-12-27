@@ -1,31 +1,40 @@
 package std
 
-import "github.com/hilthontt/luascript/v3/internal/native/constraints"
+import (
+	"github.com/hilthontt/luascript/v3/internal/native"
+	"github.com/hilthontt/luascript/v3/internal/vm"
+)
 
-type BTreeNode[T constraints.Ordered] struct {
-	keys     []T
-	children []*BTreeNode[T]
+// compare orders two keys of the one kind a tree holds.
+func compare(a, b vm.Value) int {
+	order, _ := native.Compare(a, b)
+	return order
+}
+
+type BTreeNode struct {
+	keys     []vm.Value
+	children []*BTreeNode
 	numKeys  int
 	isLeaf   bool
 }
 
-type BTree[T constraints.Ordered] struct {
-	root    *BTreeNode[T]
+type BTree struct {
+	root    *BTreeNode
 	maxKeys int
 }
 
-func NewBTreeNode[T constraints.Ordered](maxKeys int, isLeaf bool) *BTreeNode[T] {
+func NewBTreeNode(maxKeys int, isLeaf bool) *BTreeNode {
 	if maxKeys <= 0 {
 		panic("BTree maxKeys cannot be zero")
 	}
-	return &BTreeNode[T]{
-		keys:     make([]T, maxKeys),
-		children: make([]*BTreeNode[T], maxKeys+1),
+	return &BTreeNode{
+		keys:     make([]vm.Value, maxKeys),
+		children: make([]*BTreeNode, maxKeys+1),
 		isLeaf:   isLeaf,
 	}
 }
 
-func (node *BTreeNode[T]) Verify(tree *BTree[T]) {
+func (node *BTreeNode) Verify(tree *BTree) {
 	minKeys := minKeys(tree.maxKeys)
 	if node != tree.root && node.numKeys < minKeys {
 		panic("node has too few keys")
@@ -34,17 +43,17 @@ func (node *BTreeNode[T]) Verify(tree *BTree[T]) {
 	}
 }
 
-func (node *BTreeNode[T]) IsFull(maxKeys int) bool {
+func (node *BTreeNode) IsFull(maxKeys int) bool {
 	return node.numKeys == maxKeys
 }
 
-func (node *BTreeNode[T]) Search(key T) bool {
+func (node *BTreeNode) Search(key vm.Value) bool {
 	i := 0
 	for ; i < node.numKeys; i++ {
-		if key == node.keys[i] {
+		if compare(key, node.keys[i]) == 0 {
 			return true
 		}
-		if key < node.keys[i] {
+		if compare(key, node.keys[i]) < 0 {
 			break
 		}
 	}
@@ -54,18 +63,18 @@ func (node *BTreeNode[T]) Search(key T) bool {
 	return node.children[i].Search(key)
 }
 
-func (tree *BTree[T]) Search(key T) bool {
+func (tree *BTree) Search(key vm.Value) bool {
 	if tree.root == nil {
 		return false
 	}
 	return tree.root.Search(key)
 }
 
-func (node *BTreeNode[T]) InsertKeyChild(key T, child *BTreeNode[T]) {
+func (node *BTreeNode) InsertKeyChild(key vm.Value, child *BTreeNode) {
 	i := node.numKeys
 	node.children[i+1] = node.children[i]
 	for ; i > 0; i-- {
-		if key > node.keys[i-1] {
+		if compare(key, node.keys[i-1]) > 0 {
 			node.keys[i] = key
 			node.children[i] = child
 			break
@@ -80,13 +89,13 @@ func (node *BTreeNode[T]) InsertKeyChild(key T, child *BTreeNode[T]) {
 	node.numKeys++
 }
 
-func (node *BTreeNode[T]) Append(key T, child *BTreeNode[T]) {
+func (node *BTreeNode) Append(key vm.Value, child *BTreeNode) {
 	node.keys[node.numKeys] = key
 	node.children[node.numKeys+1] = child
 	node.numKeys++
 }
 
-func (node *BTreeNode[T]) Concat(other *BTreeNode[T], idx int) {
+func (node *BTreeNode) Concat(other *BTreeNode, idx int) {
 	for i := 0; i < other.numKeys-idx; i++ {
 		node.keys[node.numKeys+i] = other.keys[i+idx]
 		node.children[node.numKeys+i+1] = other.children[i+idx+1]
@@ -94,10 +103,10 @@ func (node *BTreeNode[T]) Concat(other *BTreeNode[T], idx int) {
 	node.numKeys += other.numKeys - idx
 }
 
-func (parent *BTreeNode[T]) Split(idx int, maxKeys int) {
+func (parent *BTreeNode) Split(idx int, maxKeys int) {
 	child := parent.children[idx]
 	midKeyIndex := maxKeys / 2
-	rightChild := NewBTreeNode[T](maxKeys, child.isLeaf)
+	rightChild := NewBTreeNode(maxKeys, child.isLeaf)
 	rightChild.Concat(child, midKeyIndex+1)
 	rightChild.children[0] = child.children[midKeyIndex+1]
 
@@ -113,7 +122,7 @@ func (parent *BTreeNode[T]) Split(idx int, maxKeys int) {
 	parent.numKeys += 1
 }
 
-func (node *BTreeNode[T]) InsertNonFull(tree *BTree[T], key T) {
+func (node *BTreeNode) InsertNonFull(tree *BTree, key vm.Value) {
 	node.Verify(tree)
 	if node.IsFull(tree.maxKeys) {
 		panic("Called InsertNonFull() with a full node")
@@ -126,30 +135,30 @@ func (node *BTreeNode[T]) InsertNonFull(tree *BTree[T], key T) {
 
 	i := 0
 	for ; i < node.numKeys; i++ {
-		if key < node.keys[i] {
+		if compare(key, node.keys[i]) < 0 {
 			break
 		}
 	}
 
 	if node.children[i].IsFull(tree.maxKeys) {
 		node.Split(i, tree.maxKeys)
-		if key > node.keys[i] {
+		if compare(key, node.keys[i]) > 0 {
 			i++
 		}
 	}
 	node.children[i].InsertNonFull(tree, key)
 }
 
-func (tree *BTree[T]) Insert(key T) {
+func (tree *BTree) Insert(key vm.Value) {
 	if tree.root == nil {
-		tree.root = NewBTreeNode[T](tree.maxKeys, true)
+		tree.root = NewBTreeNode(tree.maxKeys, true)
 		tree.root.keys[0] = key
 		tree.root.numKeys = 1
 		return
 	}
 
 	if tree.root.IsFull(tree.maxKeys) {
-		newRoot := NewBTreeNode[T](tree.maxKeys, false)
+		newRoot := NewBTreeNode(tree.maxKeys, false)
 		newRoot.numKeys = 0
 		newRoot.children[0] = tree.root
 		newRoot.Split(0, tree.maxKeys)
@@ -158,7 +167,7 @@ func (tree *BTree[T]) Insert(key T) {
 	tree.root.InsertNonFull(tree, key)
 }
 
-func (node *BTreeNode[T]) DeleteIthKey(i int) {
+func (node *BTreeNode) DeleteIthKey(i int) {
 	if i >= node.numKeys {
 		panic("deleting out of bounds key")
 	}
@@ -169,7 +178,7 @@ func (node *BTreeNode[T]) DeleteIthKey(i int) {
 	node.numKeys--
 }
 
-func (node *BTreeNode[T]) Merge(idx int) {
+func (node *BTreeNode) Merge(idx int) {
 	if node.isLeaf {
 		panic("cannot merge when leaf node is parent")
 	}
@@ -180,25 +189,25 @@ func (node *BTreeNode[T]) Merge(idx int) {
 	node.DeleteIthKey(idx)
 }
 
-func (node *BTreeNode[T]) Min() T {
+func (node *BTreeNode) Min() vm.Value {
 	if node.isLeaf {
 		return node.keys[0]
 	}
 	return node.children[0].Min()
 }
 
-func (node *BTreeNode[T]) Max() T {
+func (node *BTreeNode) Max() vm.Value {
 	if node.isLeaf {
 		return node.keys[node.numKeys-1]
 	}
 	return node.children[node.numKeys].Max()
 }
 
-func (node *BTreeNode[T]) Delete(tree *BTree[T], key T) {
+func (node *BTreeNode) Delete(tree *BTree, key vm.Value) {
 	node.Verify(tree)
 	if node.isLeaf {
 		for i := 0; i < node.numKeys; i++ {
-			if key == node.keys[i] {
+			if compare(key, node.keys[i]) == 0 {
 				node.DeleteIthKey(i)
 				return
 			}
@@ -209,7 +218,7 @@ func (node *BTreeNode[T]) Delete(tree *BTree[T], key T) {
 	minKeys := minKeys(tree.maxKeys)
 	i := 0
 	for ; i < node.numKeys; i++ {
-		if key == node.keys[i] {
+		if compare(key, node.keys[i]) == 0 {
 			left := node.children[i]
 			right := node.children[i+1]
 			if left.numKeys > minKeys {
@@ -230,7 +239,7 @@ func (node *BTreeNode[T]) Delete(tree *BTree[T], key T) {
 			return
 		}
 
-		if key < node.keys[i] {
+		if compare(key, node.keys[i]) < 0 {
 			break
 		}
 	}
@@ -263,7 +272,7 @@ func (node *BTreeNode[T]) Delete(tree *BTree[T], key T) {
 	child.Delete(tree, key)
 }
 
-func (tree *BTree[T]) Delete(key T) {
+func (tree *BTree) Delete(key vm.Value) {
 	if tree.root == nil {
 		return
 	}

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,6 +27,12 @@ func tbl(vals ...vm.Value) *vm.Table {
 	for i, v := range vals {
 		t.Set(int64(i+1), v)
 	}
+	return t
+}
+
+func cyclic() *vm.Table {
+	t := vm.NewTable(1, 0)
+	t.Set(int64(1), t)
 	return t
 }
 
@@ -127,6 +134,36 @@ func TestCallReflectedArgumentConversion(t *testing.T) {
 			fn:   func(b []byte) int { return len(b) },
 			args: []vm.Value{"abcd"},
 			want: int64(4),
+		},
+		{
+			name: "int too large for uint8",
+			fn:   func(n uint8) int { return int(n) },
+			args: []vm.Value{int64(300)},
+			err:  "cannot convert number to uint8",
+		},
+		{
+			name: "negative int -> unsigned",
+			fn:   func(n uint64) string { return "?" },
+			args: []vm.Value{int64(-1)},
+			err:  "cannot convert number to uint64",
+		},
+		{
+			name: "float past int64",
+			fn:   func(n int64) int64 { return n },
+			args: []vm.Value{1e300},
+			err:  "cannot convert number to int64",
+		},
+		{
+			name: "cyclic table",
+			fn:   func(v any) int { return 0 },
+			args: []vm.Value{cyclic()},
+			err:  "cyclic table",
+		},
+		{
+			name: "table -> any",
+			fn:   func(v any) string { return fmt.Sprint(v) },
+			args: []vm.Value{tbl("a", tbl(int64(1)), vm.NewTable(0, 0))},
+			want: "[a [1] map[]]",
 		},
 		{
 			name: "wrong arity",

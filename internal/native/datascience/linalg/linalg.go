@@ -3,19 +3,17 @@ package linalg
 import (
 	"math"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterLinalgPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "linalg", linalgLoader)
+	native.Preload(v, "linalg", newLinalg)
 }
 
-func linalgLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	m := vm.NewTable(0, 4)
-	methods := vm.NewTable(0, 24)
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "linalg:" + name, Fn: fn})
-	}
+func newLinalg() *vm.Table {
+	methods := native.NewMethods("linalg:")
+	set := methods.Add
 
 	set("dot", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := vec("linalg.dot", 1, args)
@@ -26,18 +24,16 @@ func linalgLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 	set("norm", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{norm(vec("linalg.norm", 1, args))}
 	})
-	set("add", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := vec("linalg.add", 1, args)
-		b := vec("linalg.add", 2, args)
-		requireSameLen("linalg.add", a, b)
-		return []vm.Value{vecToTable(zipWith(a, b, func(x, y float64) float64 { return x + y }))}
-	})
-	set("sub", func(_ *vm.VM, args []vm.Value) []vm.Value {
-		a := vec("linalg.sub", 1, args)
-		b := vec("linalg.sub", 2, args)
-		requireSameLen("linalg.sub", a, b)
-		return []vm.Value{vecToTable(zipWith(a, b, func(x, y float64) float64 { return x - y }))}
-	})
+	for name, op := range map[string]func(x, y float64) float64{
+		"add": func(x, y float64) float64 { return x + y }, "sub": subtract,
+	} {
+		site := "linalg." + name
+		set(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			a, b := vec(site, 1, args), vec(site, 2, args)
+			requireSameLen(site, a, b)
+			return []vm.Value{native.Array(zipWith(a, b, op))}
+		})
+	}
 	set("scale", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := vec("linalg.scale", 1, args)
 		s := vm.FloatArg("linalg.scale", 2, args)
@@ -45,13 +41,13 @@ func linalgLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 		for i, x := range a {
 			out[i] = x * s
 		}
-		return []vm.Value{vecToTable(out)}
+		return []vm.Value{native.Array(out)}
 	})
 	set("distance", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		a := vec("linalg.distance", 1, args)
 		b := vec("linalg.distance", 2, args)
 		requireSameLen("linalg.distance", a, b)
-		return []vm.Value{norm(zipWith(a, b, func(x, y float64) float64 { return x - y }))}
+		return []vm.Value{norm(zipWith(a, b, subtract))}
 	})
 
 	set("matmul", func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -69,7 +65,7 @@ func linalgLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 		if cols(a) != len(x) {
 			panic(vm.Errorf("linalg.matvec: matrix has %d columns but vector has length %d", cols(a), len(x)))
 		}
-		return []vm.Value{vecToTable(matvec(a, x))}
+		return []vm.Value{native.Array(matvec(a, x))}
 	})
 	set("transpose", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{matToTable(transpose(mat("linalg.transpose", 1, args)))}
@@ -128,7 +124,7 @@ func linalgLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 		if !ok {
 			panic(vm.Errorf("linalg.solve: matrix is singular"))
 		}
-		return []vm.Value{vecToTable(x)}
+		return []vm.Value{native.Array(x)}
 	})
 
 	set("cholesky", func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -166,7 +162,7 @@ func linalgLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 		if !ok {
 			panic(vm.Errorf("linalg.lstsq: columns are linearly dependent"))
 		}
-		return []vm.Value{vecToTable(x)}
+		return []vm.Value{native.Array(x)}
 	})
 
 	set("rank", func(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -181,14 +177,10 @@ func linalgLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 			panic(vm.Errorf("linalg.eigh: matrix is not symmetric"))
 		}
 		values, vectors := eigenSymmetric(a)
-		return []vm.Value{vecToTable(values), matToTable(vectors)}
+		return []vm.Value{native.Array(values), matToTable(vectors)}
 	})
 
-	m.Set("VERSION", "0.1.0")
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return []vm.Value{m}
+	return methods.Module("0.1.0").Table
 }
 
 func dot(a, b []float64) float64 {
@@ -200,6 +192,8 @@ func dot(a, b []float64) float64 {
 }
 
 func norm(a []float64) float64 { return math.Sqrt(dot(a, a)) }
+
+func subtract(x, y float64) float64 { return x - y }
 
 func zipWith(a, b []float64, fn func(x, y float64) float64) []float64 {
 	out := make([]float64, len(a))
@@ -221,6 +215,7 @@ func matmul(a, b [][]float64) ([][]float64, error) {
 		return nil, errShape(len(a), cols(a), len(b), cols(b))
 	}
 	n, m, p := len(a), cols(a), cols(b)
+	checkDims("linalg.matmul", n, p) // two thin vectors can make a huge product
 	out := filled(n, p, 0)
 	for i := range n {
 		for k := range m {
@@ -265,7 +260,8 @@ func checkDims(fn string, r, c int) {
 	if r < 0 || c < 0 {
 		panic(vm.Errorf("%s: dimensions must be non-negative, got %dx%d", fn, r, c))
 	}
-	if r > 0 && c > maxMatElems/r {
+	// Rows cost memory even when they are empty.
+	if r > maxMatElems || c > maxMatElems/max(r, 1) {
 		panic(vm.Errorf("%s: %dx%d exceeds %d elements", fn, r, c, maxMatElems))
 	}
 }
@@ -323,10 +319,7 @@ func solve(a [][]float64, b []float64) ([]float64, bool) {
 
 func luDecompose(a [][]float64) (lu [][]float64, piv []int, sign int, ok bool) {
 	n := len(a)
-	lu = filled(n, n, 0)
-	for i := range a {
-		copy(lu[i], a[i])
-	}
+	lu = copyMatrix(a)
 	piv = make([]int, n)
 	for i := range piv {
 		piv[i] = i
@@ -444,18 +437,10 @@ func errShape(ar, ac, br, bc int) error {
 	return vm.Errorf("incompatible shapes %dx%d and %dx%d", ar, ac, br, bc)
 }
 
-func vecToTable(xs []float64) *vm.Table {
-	t := vm.NewTable(len(xs), 0)
-	for i, v := range xs {
-		t.Set(int64(i+1), v)
-	}
-	return t
-}
-
 func matToTable(a [][]float64) *vm.Table {
-	t := vm.NewTable(len(a), 0)
+	rows := make([]*vm.Table, len(a))
 	for i, row := range a {
-		t.Set(int64(i+1), vecToTable(row))
+		rows[i] = native.Array(row)
 	}
-	return t
+	return native.Array(rows)
 }

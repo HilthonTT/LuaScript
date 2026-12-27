@@ -1,489 +1,294 @@
 package std
 
 import (
+	"container/heap"
 	"math"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterStdPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "std", stdLoader)
-}
-
-func stdLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := newStdModule()
-	mod.Set("VERSION", "0.1.0")
-	return []vm.Value{mod}
+	native.Preload(v, "std", newStdModule)
 }
 
 func newStdModule() *vm.Table {
-	m := vm.NewTable(0, 8)
-	methods := vm.NewTable(0, 8)
+	methods := native.NewMethods("std:")
+	add := func(name string, build func() native.Methods) {
+		methods.Add(name, func(*vm.VM, []vm.Value) []vm.Value { return object(build()) })
+	}
 
-	methods.Set("new_stack", &vm.GoFunc{Name: "std:new_stack", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{wrapStack(NewStack())}
-	}})
-	methods.Set("new_queue", &vm.GoFunc{Name: "std:new_queue", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{wrapQueue(NewQueue())}
-	}})
-	methods.Set("new_deque", &vm.GoFunc{Name: "std:new_deque", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{wrapDeque(NewDeque())}
-	}})
-	methods.Set("new_set", &vm.GoFunc{Name: "std:new_set", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{wrapSet(NewSet())}
-	}})
-	methods.Set("new_list", &vm.GoFunc{Name: "std:new_list", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{wrapList(NewLinkedList())}
-	}})
-	methods.Set("new_hashmap", &vm.GoFunc{Name: "std:new_hashmap", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{wrapHashMap(DefaultHashMap())}
-	}})
-	methods.Set("new_heap", &vm.GoFunc{Name: "std:new_heap", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
-		if len(args) < 1 || args[0] == nil {
-			panic(vm.Errorf("bad argument #1 to 'std.new_heap' (function expected, got nil)"))
+	add("new_stack", func() native.Methods {
+		return newSequence("stack:", map[string]pushFn{"push": (*Deque).PushBack},
+			map[string]popFn{"pop": (*Deque).PopBack, "peek": (*Deque).Back})
+	})
+	add("new_queue", func() native.Methods {
+		return newSequence("queue:", map[string]pushFn{"push": (*Deque).PushBack},
+			map[string]popFn{"pop": (*Deque).PopFront, "peek": (*Deque).Front})
+	})
+	bothEnds := func(prefix string) native.Methods {
+		return newSequence(prefix,
+			map[string]pushFn{"push_front": (*Deque).PushFront, "push_back": (*Deque).PushBack},
+			map[string]popFn{
+				"pop_front": (*Deque).PopFront, "pop_back": (*Deque).PopBack,
+				"front": (*Deque).Front, "back": (*Deque).Back,
+			})
+	}
+	add("new_deque", func() native.Methods { return bothEnds("deque:") })
+	add("new_list", func() native.Methods { return bothEnds("list:") })
+	add("new_set", newSet)
+	add("new_hashmap", newHashMap)
+	add("new_trie", newTrie)
+
+	methods.Add("new_heap", func(v *vm.VM, args []vm.Value) []vm.Value {
+		if len(args) == 0 {
+			args = []vm.Value{nil}
 		}
-		cmp := args[0]
-		switch cmp.(type) {
-		case *vm.Closure, *vm.GoFunc:
-		default:
-			panic(vm.Errorf("bad argument #1 to 'std.new_heap' (function expected, got %s)", vm.TypeName(cmp)))
-		}
-		less := func(a, b any) bool {
+		cmp := native.FuncArg("std.new_heap", 1, args)
+		return object(newHeap(func(a, b vm.Value) bool {
 			r := v.CallValue(cmp, []vm.Value{a, b}, 1)
-			if len(r) == 0 {
-				return false
-			}
-			return vm.IsTruthy(r[0])
-		}
-		h, _ := NewAny(less)
-		return []vm.Value{wrapHeap(h)}
-	}})
-	methods.Set("new_btree", &vm.GoFunc{Name: "std:new_btree", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		maxKeys := int(vm.OptInt("std.new_btree", 1, args, 3))
+			return len(r) > 0 && vm.IsTruthy(r[0])
+		}))
+	})
+	methods.Add("new_btree", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		maxKeys := vm.OptInt("std.new_btree", 1, args, 3)
 		if maxKeys < 3 {
 			panic(vm.Errorf("bad argument #1 to 'std.new_btree' (max_keys must be >= 3)"))
 		}
 		if maxKeys > 1<<16 {
 			panic(vm.Errorf("bad argument #1 to 'std.new_btree' (max_keys must be <= %d)", 1<<16))
 		}
-		return []vm.Value{wrapBTree(&btreeBox{maxKeys: maxKeys})}
-	}})
-	methods.Set("new_trie", &vm.GoFunc{Name: "std:new_trie", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{wrapTrie(NewNode())}
-	}})
-
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+		return object(newBTree(int(maxKeys)))
+	})
+	return methods.Module("0.1.0").Table
 }
 
-func wrapTrie(n *Node) *vm.Table {
-	methods := vm.NewTable(0, 6)
-	methods.Set("insert", &vm.GoFunc{Name: "trie:insert", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		for i := 2; i <= len(args); i++ {
-			n.insert(vm.StringArg("trie:insert", i, args))
-		}
+func object(methods native.Methods) []vm.Value {
+	o, _ := methods.Object()
+	return []vm.Value{o.Table}
+}
+
+// addSize adds the size and empty methods every collection shares.
+func addSize(methods native.Methods, size func() int) {
+	methods.Add("size", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{int64(size())} })
+	methods.Add("empty", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{size() == 0} })
+}
+
+type (
+	pushFn = func(*Deque, vm.Value)
+	popFn  = func(*Deque) vm.Value
+)
+
+// newSequence exposes the ends of a deque under a collection's own names.
+func newSequence(prefix string, pushes map[string]pushFn, pops map[string]popFn) native.Methods {
+	d := &Deque{}
+	methods := native.NewMethods(prefix)
+	for name, push := range pushes {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			push(d, vm.AnyArg(prefix+name, 2, args))
+			return nil
+		})
+	}
+	for name, pop := range pops {
+		methods.Add(name, func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{pop(d)} })
+	}
+	addSize(methods, d.Size)
+	methods.Add("clear", func(*vm.VM, []vm.Value) []vm.Value {
+		*d = Deque{}
 		return nil
-	}})
-	methods.Set("find", &vm.GoFunc{Name: "trie:find", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	})
+	if prefix == "list:" {
+		methods.Add("to_array", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{native.Array(d.Values())} })
+	}
+	return methods
+}
+
+func newSet() native.Methods {
+	set := map[vm.Value]struct{}{}
+	methods := native.NewMethods("set:")
+	has := func(v vm.Value) bool { _, ok := set[native.MapKey(v)]; return ok }
+
+	methods.Add("add", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		v := vm.AnyArg("set:add", 2, args)
+		if has(v) {
+			return []vm.Value{false}
+		}
+		set[native.MapKey(v)] = struct{}{}
+		return []vm.Value{true}
+	})
+	methods.Add("remove", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		v := vm.AnyArg("set:remove", 2, args)
+		present := has(v)
+		delete(set, native.MapKey(v))
+		return []vm.Value{present}
+	})
+	methods.Add("contains", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{has(vm.AnyArg("set:contains", 2, args))}
+	})
+	methods.Add("values", func(*vm.VM, []vm.Value) []vm.Value {
+		out := vm.NewTable(len(set), 0)
+		i := int64(0)
+		for v := range set {
+			i++
+			out.Set(i, v)
+		}
+		return []vm.Value{out}
+	})
+	methods.Add("clear", func(*vm.VM, []vm.Value) []vm.Value {
+		clear(set)
+		return nil
+	})
+	addSize(methods, func() int { return len(set) })
+	return methods
+}
+
+func newHashMap() native.Methods {
+	m := map[vm.Value]vm.Value{}
+	methods := native.NewMethods("hashmap:")
+	methods.Add("put", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		m[native.MapKey(vm.AnyArg("hashmap:put", 2, args))] = vm.AnyArg("hashmap:put", 3, args)
+		return nil
+	})
+	methods.Add("get", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{m[native.MapKey(vm.AnyArg("hashmap:get", 2, args))]}
+	})
+	methods.Add("contains", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		_, ok := m[native.MapKey(vm.AnyArg("hashmap:contains", 2, args))]
+		return []vm.Value{ok}
+	})
+	methods.Add("size", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{int64(len(m))} })
+	return methods
+}
+
+type valueHeap struct {
+	items []vm.Value
+	less  func(a, b vm.Value) bool
+}
+
+func (h *valueHeap) Len() int           { return len(h.items) }
+func (h *valueHeap) Less(i, j int) bool { return h.less(h.items[i], h.items[j]) }
+func (h *valueHeap) Swap(i, j int)      { h.items[i], h.items[j] = h.items[j], h.items[i] }
+func (h *valueHeap) Push(v any)         { h.items = append(h.items, v) }
+func (h *valueHeap) Pop() any {
+	last := len(h.items) - 1
+	v := h.items[last]
+	h.items[last] = nil
+	h.items = h.items[:last]
+	return v
+}
+
+func newHeap(less func(a, b vm.Value) bool) native.Methods {
+	h := &valueHeap{less: less}
+	methods := native.NewMethods("heap:")
+	methods.Add("push", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		heap.Push(h, vm.AnyArg("heap:push", 2, args))
+		return nil
+	})
+	methods.Add("pop", func(*vm.VM, []vm.Value) []vm.Value {
+		if h.Len() == 0 {
+			return []vm.Value{nil}
+		}
+		return []vm.Value{heap.Pop(h)}
+	})
+	methods.Add("top", func(*vm.VM, []vm.Value) []vm.Value {
+		if h.Len() == 0 {
+			return []vm.Value{nil}
+		}
+		return []vm.Value{h.items[0]}
+	})
+	addSize(methods, h.Len)
+	return methods
+}
+
+func newTrie() native.Methods {
+	n := NewNode()
+	methods := native.NewMethods("trie:")
+	forEach := func(name string, fn func(string)) {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			for i := 2; i <= len(args); i++ {
+				fn(vm.StringArg("trie:"+name, i, args))
+			}
+			return nil
+		})
+	}
+	forEach("insert", n.insert)
+	forEach("remove", n.remove)
+	methods.Add("find", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{n.Find(vm.StringArg("trie:find", 2, args))}
-	}})
-	methods.Set("remove", &vm.GoFunc{Name: "trie:remove", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		for i := 2; i <= len(args); i++ {
-			n.remove(vm.StringArg("trie:remove", i, args))
-		}
-		return nil
-	}})
-	methods.Set("compact", &vm.GoFunc{Name: "trie:compact", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	})
+	methods.Add("compact", func(*vm.VM, []vm.Value) []vm.Value {
 		n.Compact()
 		return nil
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "trie:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(n.Size())}
-	}})
-	methods.Set("capacity", &vm.GoFunc{Name: "trie:capacity", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(n.Capacity())}
-	}})
-	return withMethods(methods)
+	})
+	methods.Add("size", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{int64(n.Size())} })
+	methods.Add("capacity", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{int64(n.Capacity())} })
+	return methods
 }
 
-type btreeBox struct {
-	maxKeys int
-	count   int
-	nums    *BTree[float64]
-	strs    *BTree[string]
-}
+func newBTree(maxKeys int) native.Methods {
+	tree := &BTree{maxKeys: maxKeys}
+	count := 0
+	methods := native.NewMethods("btree:")
 
-func btreeKey(fname string, idx int, v vm.Value) (f float64, s string, isNum bool) {
-	switch k := v.(type) {
-	case int64:
-		return float64(k), "", true
-	case float64:
-		if math.IsNaN(k) {
-			panic(vm.Errorf("bad argument #%d to '%s' (key is NaN)", idx, fname))
+	key := func(name string, idx int, args []vm.Value) vm.Value {
+		v := vm.AnyArg(name, idx, args)
+		switch k := v.(type) {
+		case int64, string:
+			return v
+		case float64:
+			if !math.IsNaN(k) {
+				return native.MapKey(k)
+			}
+			panic(vm.Errorf("bad argument #%d to '%s' (key is NaN)", idx, name))
 		}
-		return k, "", true
-	case string:
-		return 0, k, false
-	default:
-		panic(vm.Errorf("bad argument #%d to '%s' (number or string expected, got %s)", idx, fname, vm.TypeName(v)))
+		panic(vm.Errorf("bad argument #%d to '%s' (number or string expected, got %s)", idx, name, vm.TypeName(v)))
 	}
-}
-
-func numKeyValue(f float64) vm.Value {
-	if f == math.Trunc(f) && f >= math.MinInt64 && f < math.MaxInt64 {
-		return int64(f)
-	}
-	return f
-}
-
-func (b *btreeBox) insert(fname string, idx int, v vm.Value) {
-	f, s, isNum := btreeKey(fname, idx, v)
-	if isNum {
-		if b.strs != nil {
-			panic(vm.Errorf("bad argument #%d to '%s' (btree holds string keys, got number)", idx, fname))
+	// kind is the key type the first insert settled on, even once emptied.
+	kind := ""
+	keyKind := func(k vm.Value) string {
+		if _, ok := k.(string); ok {
+			return "string"
 		}
-		if b.nums == nil {
-			b.nums = &BTree[float64]{maxKeys: b.maxKeys}
-		}
-		b.nums.Insert(f)
-	} else {
-		if b.nums != nil {
-			panic(vm.Errorf("bad argument #%d to '%s' (btree holds number keys, got string)", idx, fname))
-		}
-		if b.strs == nil {
-			b.strs = &BTree[string]{maxKeys: b.maxKeys}
-		}
-		b.strs.Insert(s)
+		return "number"
 	}
-	b.count++
-}
 
-func (b *btreeBox) search(fname string, idx int, v vm.Value) bool {
-	f, s, isNum := btreeKey(fname, idx, v)
-	if isNum {
-		return b.nums != nil && b.nums.Search(f)
-	}
-	return b.strs != nil && b.strs.Search(s)
-}
-
-func (b *btreeBox) remove(fname string, idx int, v vm.Value) bool {
-	if !b.search(fname, idx, v) {
-		return false
-	}
-	f, s, isNum := btreeKey(fname, idx, v)
-	if isNum {
-		b.nums.Delete(f)
-	} else {
-		b.strs.Delete(s)
-	}
-	b.count--
-	return true
-}
-
-func wrapBTree(b *btreeBox) *vm.Table {
-	methods := vm.NewTable(0, 7)
-	methods.Set("insert", &vm.GoFunc{Name: "btree:insert", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("insert", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		for i := 2; i <= len(args); i++ {
-			b.insert("btree:insert", i, args[i-1])
+			k := key("btree:insert", i, args)
+			if kind == "" {
+				kind = keyKind(k)
+			}
+			if got := keyKind(k); got != kind {
+				panic(vm.Errorf("bad argument #%d to 'btree:insert' (btree holds %s keys, got %s)", i, kind, got))
+			}
+			tree.Insert(k)
+			count++
 		}
 		return nil
-	}})
-	methods.Set("search", &vm.GoFunc{Name: "btree:search", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{b.search("btree:search", 2, vm.AnyArg("btree:search", 2, args))}
-	}})
-	methods.Set("remove", &vm.GoFunc{Name: "btree:remove", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{b.remove("btree:remove", 2, vm.AnyArg("btree:remove", 2, args))}
-	}})
-	methods.Set("min", &vm.GoFunc{Name: "btree:min", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if b.nums != nil && b.nums.root != nil {
-			return []vm.Value{numKeyValue(b.nums.root.Min())}
+	})
+	has := func(k vm.Value) bool { return keyKind(k) == kind && tree.Search(k) }
+	methods.Add("search", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{has(key("btree:search", 2, args))}
+	})
+	methods.Add("remove", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		k := key("btree:remove", 2, args)
+		if !has(k) {
+			return []vm.Value{false}
 		}
-		if b.strs != nil && b.strs.root != nil {
-			return []vm.Value{b.strs.root.Min()}
-		}
-		return []vm.Value{nil}
-	}})
-	methods.Set("max", &vm.GoFunc{Name: "btree:max", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if b.nums != nil && b.nums.root != nil {
-			return []vm.Value{numKeyValue(b.nums.root.Max())}
-		}
-		if b.strs != nil && b.strs.root != nil {
-			return []vm.Value{b.strs.root.Max()}
-		}
-		return []vm.Value{nil}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "btree:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(b.count)}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "btree:empty", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{b.count == 0}
-	}})
-	return withMethods(methods)
-}
-
-func withMethods(methods *vm.Table) *vm.Table {
-	t := vm.NewTable(0, 0)
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	t.SetMetatable(mt)
-	return t
-}
-
-func wrapStack(s *Stack) *vm.Table {
-	methods := vm.NewTable(0, 6)
-	methods.Set("push", &vm.GoFunc{Name: "stack:push", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		s.Push(vm.AnyArg("stack:push", 2, args))
-		return nil
-	}})
-	methods.Set("pop", &vm.GoFunc{Name: "stack:pop", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := s.Pop()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("peek", &vm.GoFunc{Name: "stack:peek", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := s.Peek()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "stack:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(s.Size())}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "stack:empty", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{s.Empty()}
-	}})
-	methods.Set("clear", &vm.GoFunc{Name: "stack:clear", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		s.Clear()
-		return nil
-	}})
-	return withMethods(methods)
-}
-
-func wrapQueue(q *Queue) *vm.Table {
-	methods := vm.NewTable(0, 6)
-	methods.Set("push", &vm.GoFunc{Name: "queue:push", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		q.Push(vm.AnyArg("queue:push", 2, args))
-		return nil
-	}})
-	methods.Set("pop", &vm.GoFunc{Name: "queue:pop", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := q.Pop()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("peek", &vm.GoFunc{Name: "queue:peek", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := q.Peek()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "queue:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(q.Size())}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "queue:empty", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{q.Empty()}
-	}})
-	methods.Set("clear", &vm.GoFunc{Name: "queue:clear", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		q.Clear()
-		return nil
-	}})
-	return withMethods(methods)
-}
-
-func wrapDeque(d *Deque) *vm.Table {
-	methods := vm.NewTable(0, 9)
-	methods.Set("push_front", &vm.GoFunc{Name: "deque:push_front", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		d.PushFront(vm.AnyArg("deque:push_front", 2, args))
-		return nil
-	}})
-	methods.Set("push_back", &vm.GoFunc{Name: "deque:push_back", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		d.PushBack(vm.AnyArg("deque:push_back", 2, args))
-		return nil
-	}})
-	methods.Set("pop_front", &vm.GoFunc{Name: "deque:pop_front", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := d.PopFront()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("pop_back", &vm.GoFunc{Name: "deque:pop_back", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := d.PopBack()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("front", &vm.GoFunc{Name: "deque:front", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := d.Front()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("back", &vm.GoFunc{Name: "deque:back", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := d.Back()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "deque:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(d.Size())}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "deque:empty", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{d.Empty()}
-	}})
-	methods.Set("clear", &vm.GoFunc{Name: "deque:clear", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		d.Clear()
-		return nil
-	}})
-	return withMethods(methods)
-}
-
-func wrapSet(s *Set) *vm.Table {
-	methods := vm.NewTable(0, 7)
-	methods.Set("add", &vm.GoFunc{Name: "set:add", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{s.Add(vm.AnyArg("set:add", 2, args))}
-	}})
-	methods.Set("remove", &vm.GoFunc{Name: "set:remove", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{s.Remove(vm.AnyArg("set:remove", 2, args))}
-	}})
-	methods.Set("contains", &vm.GoFunc{Name: "set:contains", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{s.Contains(vm.AnyArg("set:contains", 2, args))}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "set:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(s.Size())}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "set:empty", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{s.Empty()}
-	}})
-	methods.Set("values", &vm.GoFunc{Name: "set:values", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{valuesToTable(s.Values())}
-	}})
-	methods.Set("clear", &vm.GoFunc{Name: "set:clear", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		s.Clear()
-		return nil
-	}})
-	return withMethods(methods)
-}
-
-func wrapList(l *LinkedList) *vm.Table {
-	methods := vm.NewTable(0, 10)
-	methods.Set("push_front", &vm.GoFunc{Name: "list:push_front", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		l.PushFront(vm.AnyArg("list:push_front", 2, args))
-		return nil
-	}})
-	methods.Set("push_back", &vm.GoFunc{Name: "list:push_back", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		l.PushBack(vm.AnyArg("list:push_back", 2, args))
-		return nil
-	}})
-	methods.Set("pop_front", &vm.GoFunc{Name: "list:pop_front", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := l.PopFront()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("pop_back", &vm.GoFunc{Name: "list:pop_back", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := l.PopBack()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("front", &vm.GoFunc{Name: "list:front", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := l.Front()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("back", &vm.GoFunc{Name: "list:back", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		v, ok := l.Back()
-		if !ok {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{v}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "list:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(l.Size())}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "list:empty", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{l.Empty()}
-	}})
-	methods.Set("to_array", &vm.GoFunc{Name: "list:to_array", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{valuesToTable(l.ToArray())}
-	}})
-	methods.Set("clear", &vm.GoFunc{Name: "list:clear", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		l.Clear()
-		return nil
-	}})
-	return withMethods(methods)
-}
-
-func wrapHeap(h *Heap[any]) *vm.Table {
-	methods := vm.NewTable(0, 5)
-	methods.Set("push", &vm.GoFunc{Name: "heap:push", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		h.Push(vm.AnyArg("heap:push", 2, args))
-		return nil
-	}})
-	methods.Set("pop", &vm.GoFunc{Name: "heap:pop", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if h.Empty() {
-			return []vm.Value{nil}
-		}
-		top := h.Top()
-		h.Pop()
-		return []vm.Value{top}
-	}})
-	methods.Set("top", &vm.GoFunc{Name: "heap:top", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if h.Empty() {
-			return []vm.Value{nil}
-		}
-		return []vm.Value{h.Top()}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "heap:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(h.Size())}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "heap:empty", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{h.Empty()}
-	}})
-	return withMethods(methods)
-}
-
-func wrapHashMap(hm *HashMap) *vm.Table {
-	methods := vm.NewTable(0, 4)
-	methods.Set("put", &vm.GoFunc{Name: "hashmap:put", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		k := vm.AnyArg("hashmap:put", 2, args)
-		v := vm.AnyArg("hashmap:put", 3, args)
-		hm.Put(k, v)
-		return nil
-	}})
-	methods.Set("get", &vm.GoFunc{Name: "hashmap:get", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		k := vm.AnyArg("hashmap:get", 2, args)
-		return []vm.Value{hm.Get(k)}
-	}})
-	methods.Set("contains", &vm.GoFunc{Name: "hashmap:contains", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		k := vm.AnyArg("hashmap:contains", 2, args)
-		return []vm.Value{hm.Contains(k)}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "hashmap:size", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{int64(hm.size)}
-	}})
-	return withMethods(methods)
-}
-
-func valuesToTable(vs []any) *vm.Table {
-	t := vm.NewTable(len(vs), 0)
-	for i, v := range vs {
-		t.Set(int64(i+1), v)
+		tree.Delete(k)
+		count--
+		return []vm.Value{true}
+	})
+	end := func(name string, get func(*BTreeNode) vm.Value) {
+		methods.Add(name, func(*vm.VM, []vm.Value) []vm.Value {
+			if tree.root == nil {
+				return []vm.Value{nil}
+			}
+			return []vm.Value{get(tree.root)}
+		})
 	}
-	return t
+	end("min", (*BTreeNode).Min)
+	end("max", (*BTreeNode).Max)
+	addSize(methods, func() int { return count })
+	return methods
 }

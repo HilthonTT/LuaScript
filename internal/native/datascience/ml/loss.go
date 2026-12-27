@@ -47,12 +47,11 @@ func (l CrossEntropy) F(estimate, ideal [][]float64) float64 {
 	var sum float64
 
 	for i := range estimate {
-		ce := 0.0
-		for j := range estimate[i] {
-			ce += ideal[i][j] * math.Log(estimate[i][j])
+		for j, ideal := range ideal[i] {
+			if ideal != 0 { // 0 * log 0 is NaN
+				sum -= ideal * math.Log(estimate[i][j]+1e-16)
+			}
 		}
-
-		sum += ce
 	}
 
 	return sum / float64(len(estimate))

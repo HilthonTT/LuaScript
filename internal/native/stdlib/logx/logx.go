@@ -5,9 +5,9 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
@@ -41,7 +41,6 @@ var levelByName = map[string]Level{
 }
 
 type state struct {
-	mu      sync.Mutex
 	level   Level
 	prefix  string
 	out     io.Writer
@@ -50,153 +49,85 @@ type state struct {
 }
 
 func RegisterLogPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "log", logLoader)
-}
-
-func logLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := newLog()
-	mod.Set("VERSION", "0.1.0")
-	return []vm.Value{mod}
+	native.Preload(v, "log", newLog)
 }
 
 func newLog() *vm.Table {
-	s := &state{
-		level:   LevelInfo,
-		out:     os.Stderr,
-		outName: "stderr",
-	}
-
-	m := vm.NewTable(0, 4)
-	methods := vm.NewTable(0, 16)
-
-	methods.Set("trace", emitFunc(s, LevelTrace))
-	methods.Set("debug", emitFunc(s, LevelDebug))
-	methods.Set("info", emitFunc(s, LevelInfo))
-	methods.Set("warn", emitFunc(s, LevelWarn))
-	methods.Set("error", emitFunc(s, LevelError))
-
-	methods.Set("fatal", &vm.GoFunc{Name: "log:fatal", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
-		s.emit(v, LevelFatal, args)
-		os.Exit(1)
-		return nil
-	}})
-
-	methods.Set("log", &vm.GoFunc{Name: "log:log", Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
-		if len(args) < 1 {
-			panic(vm.Errorf("bad argument #1 to 'log.log' (level expected)"))
-		}
-		lvl, err := coerceLevel(args[0])
-		if err != nil {
-			panic(vm.Errorf("log.log: %s", err.Error()))
-		}
-		s.emit(v, lvl, args[1:])
-		return nil
-	}})
-
-	methods.Set("set_level", &vm.GoFunc{Name: "log:set_level", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		if len(args) < 1 {
-			panic(vm.Errorf("bad argument #1 to 'log.set_level' (level expected)"))
-		}
-		lvl, err := coerceLevel(args[0])
-		if err != nil {
-			panic(vm.Errorf("log.set_level: %s", err.Error()))
-		}
-		s.mu.Lock()
-		s.level = lvl
-		s.mu.Unlock()
-		return nil
-	}})
-
-	methods.Set("get_level", &vm.GoFunc{Name: "log:get_level", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		s.mu.Lock()
-		name := levelName[s.level]
-		s.mu.Unlock()
-		return []vm.Value{strings.ToLower(name)}
-	}})
-
-	methods.Set("set_prefix", &vm.GoFunc{Name: "log:set_prefix", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		p := vm.OptString("log.set_prefix", 1, args, "")
-		s.mu.Lock()
-		s.prefix = p
-		s.mu.Unlock()
-		return nil
-	}})
-
-	methods.Set("set_output", &vm.GoFunc{Name: "log:set_output", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		dest := vm.StringArg("log.set_output", 1, args)
-		var w io.Writer
-		var owned io.Closer
-		switch dest {
-		case "stderr":
-			w = os.Stderr
-		case "stdout":
-			w = os.Stdout
-		default:
-			f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-			if err != nil {
-				panic(vm.Errorf("log.set_output: %s", err.Error()))
-			}
-			w = f
-			owned = f
-		}
-		s.mu.Lock()
-		old := s.owned
-		s.out = w
-		s.owned = owned
-		s.outName = dest
-		s.mu.Unlock()
-		if old != nil {
-			_ = old.Close()
-		}
-		return nil
-	}})
-
-	methods.Set("get_output", &vm.GoFunc{Name: "log:get_output", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		s.mu.Lock()
-		name := s.outName
-		s.mu.Unlock()
-		return []vm.Value{name}
-	}})
-
-	methods.Set("close", &vm.GoFunc{Name: "log:close", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		s.mu.Lock()
-		old := s.owned
-		if old != nil {
-			s.out = os.Stderr
-			s.owned = nil
-			s.outName = "stderr"
-		}
-		s.mu.Unlock()
-		if old != nil {
-			_ = old.Close()
-		}
-		return nil
-	}})
+	s := &state{level: LevelInfo, out: os.Stderr, outName: "stderr"}
+	methods := native.NewMethods("log:")
 
 	levels := vm.NewTable(0, 6)
-	for i := LevelTrace; i <= LevelFatal; i++ {
-		levels.Set(strings.ToLower(levelName[i]), int64(i))
+	for lvl := LevelTrace; lvl <= LevelFatal; lvl++ {
+		name := strings.ToLower(levelName[lvl])
+		levels.Set(name, int64(lvl))
+		methods.Add(name, func(v *vm.VM, args []vm.Value) []vm.Value {
+			s.emit(v, lvl, args)
+			if lvl == LevelFatal {
+				os.Exit(1)
+			}
+			return nil
+		})
 	}
-	m.Set("LEVELS", levels)
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	levelArg := func(site string, args []vm.Value) Level {
+		if len(args) < 1 {
+			panic(vm.Errorf("bad argument #1 to '%s' (level expected)", site))
+		}
+		lvl, err := coerceLevel(args[0])
+		native.Must(site, err)
+		return lvl
+	}
+	methods.Add("log", func(v *vm.VM, args []vm.Value) []vm.Value {
+		s.emit(v, levelArg("log.log", args), args[1:])
+		return nil
+	})
+	methods.Add("set_level", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		s.level = levelArg("log.set_level", args)
+		return nil
+	})
+	methods.Add("get_level", func(*vm.VM, []vm.Value) []vm.Value {
+		return []vm.Value{strings.ToLower(levelName[s.level])}
+	})
+	methods.Add("set_prefix", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		s.prefix = vm.OptString("log.set_prefix", 1, args, "")
+		return nil
+	})
+	methods.Add("set_output", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		switch dest := vm.StringArg("log.set_output", 1, args); dest {
+		case "stderr":
+			s.redirect(dest, os.Stderr, nil)
+		case "stdout":
+			s.redirect(dest, os.Stdout, nil)
+		default:
+			f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+			native.Must("log.set_output", err)
+			s.redirect(dest, f, f)
+		}
+		return nil
+	})
+	methods.Add("get_output", func(*vm.VM, []vm.Value) []vm.Value { return []vm.Value{s.outName} })
+	methods.Add("close", func(*vm.VM, []vm.Value) []vm.Value {
+		if s.owned != nil {
+			s.redirect("stderr", os.Stderr, nil)
+		}
+		return nil
+	})
+
+	m := methods.Module("0.1.0")
+	m.Set("LEVELS", levels)
+	return m.Table
 }
 
-func emitFunc(s *state, lvl Level) *vm.GoFunc {
-	return &vm.GoFunc{Name: "log:" + strings.ToLower(levelName[lvl]), Fn: func(v *vm.VM, args []vm.Value) []vm.Value {
-		s.emit(v, lvl, args)
-		return nil
-	}}
+// redirect changes the output, closing the file the logger opened before.
+func (s *state) redirect(name string, out io.Writer, owned io.Closer) {
+	if s.owned != nil {
+		_ = s.owned.Close()
+	}
+	s.outName, s.out, s.owned = name, out, owned
 }
 
 func (s *state) emit(vmRef *vm.VM, lvl Level, args []vm.Value) {
-	s.mu.Lock()
-	level, prefix, out := s.level, s.prefix, s.out
-	s.mu.Unlock()
-	if lvl < level {
+	if lvl < s.level {
 		return
 	}
 
@@ -205,28 +136,19 @@ func (s *state) emit(vmRef *vm.VM, lvl Level, args []vm.Value) {
 	b.WriteString(" [")
 	b.WriteString(levelName[lvl])
 	b.WriteString("] ")
-	if prefix != "" {
-		b.WriteString(prefix)
+	if s.prefix != "" {
+		b.WriteString(s.prefix)
 		b.WriteByte(' ')
 	}
 	for i, a := range args {
 		if i > 0 {
 			b.WriteByte('\t')
 		}
-		b.WriteString(renderArg(vmRef, a))
+		b.WriteString(vm.ToStringMM(vmRef, a))
 	}
 	b.WriteByte('\n')
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, _ = io.WriteString(out, b.String())
-}
-
-func renderArg(vmRef *vm.VM, v vm.Value) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return vm.ToStringMM(vmRef, v)
+	_, _ = io.WriteString(s.out, b.String())
 }
 
 func coerceLevel(v vm.Value) (Level, error) {

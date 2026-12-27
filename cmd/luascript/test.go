@@ -10,7 +10,6 @@ import (
 
 func runTest(argv []string) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `usage: luascript test [flags] [path...]
 
@@ -26,11 +25,8 @@ Flags:
 	failfast := fs.Bool("failfast", false, "stop at the first failure")
 	list := fs.Bool("list", false, "list the tests that would run without running them")
 	noColor := fs.Bool("no-color", false, "disable ANSI colour in the report")
-	if err := fs.Parse(argv); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, argv); !ok {
+		return code
 	}
 
 	opts := testrunner.Options{

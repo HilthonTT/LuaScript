@@ -14,55 +14,54 @@ type Fetcher interface {
 
 type GitFetcher struct{}
 
+// Fetch clones spec into destDir, which must not exist yet. After an error the
+// caller removes what is left there.
 func (GitFetcher) Fetch(spec Spec, destDir string) (string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", fmt.Errorf("git not found on PATH — it is required to fetch packages")
 	}
+	if err := validateRef(spec.Ref); err != nil {
+		return "", err
+	}
 	url := spec.CloneURL()
-
+	shallow := []string{"clone", "--depth", "1"}
 	if spec.Ref != "" {
-		if err := validateRef(spec.Ref); err != nil {
+		shallow = append(shallow, "--branch", spec.Ref)
+	}
+
+	// A full commit SHA goes straight to checkout: `clone --branch <sha>`
+	// would resolve a branch or tag that happens to carry that name.
+	pinned := isCommitID(spec.Ref)
+	var err error
+	if !pinned {
+		_, err = git(append(shallow, url, destDir)...)
+	}
+	if pinned || err != nil && spec.Ref != "" {
+		if err := os.RemoveAll(destDir); err != nil {
 			return "", err
 		}
-		// A full commit SHA goes straight to checkout: `clone --branch <sha>`
-		// would resolve a branch or tag that happens to carry that name.
-		if isCommitID(spec.Ref) {
-			if err := run("git", "clone", url, destDir); err != nil {
-				_ = os.RemoveAll(destDir)
-				return "", fmt.Errorf("git clone %s: %w", url, err)
+		if _, err = git("clone", url, destDir); err == nil {
+			checkout := []string{"-C", destDir, "checkout", "--quiet", spec.Ref, "--"}
+			if pinned {
+				checkout = []string{"-C", destDir, "checkout", "--quiet", "--detach", spec.Ref + "^{commit}", "--"}
 			}
-			if err := run("git", "-C", destDir, "checkout", "--quiet", "--detach", spec.Ref+"^{commit}", "--"); err != nil {
-				_ = os.RemoveAll(destDir)
+			if _, err := git(checkout...); err != nil {
 				return "", fmt.Errorf("git checkout %s: %w", spec.Ref, err)
 			}
-		} else if err := run("git", "clone", "--depth", "1", "--branch", spec.Ref, url, destDir); err != nil {
-			_ = os.RemoveAll(destDir)
-			if err := run("git", "clone", url, destDir); err != nil {
-				return "", fmt.Errorf("git clone %s: %w", url, err)
-			}
-			if err := run("git", "-C", destDir, "checkout", "--quiet", spec.Ref, "--"); err != nil {
-				_ = os.RemoveAll(destDir)
-				return "", fmt.Errorf("git checkout %s: %w", spec.Ref, err)
-			}
-		}
-	} else {
-		if err := run("git", "clone", "--depth", "1", url, destDir); err != nil {
-			_ = os.RemoveAll(destDir)
-			return "", fmt.Errorf("git clone %s: %w", url, err)
 		}
 	}
-
-	commit, err := output("git", "-C", destDir, "rev-parse", "HEAD")
 	if err != nil {
-		_ = os.RemoveAll(destDir)
+		return "", fmt.Errorf("git clone %s: %w", url, err)
+	}
+
+	commit, err := git("-C", destDir, "rev-parse", "HEAD")
+	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %w", err)
 	}
-	commit = strings.TrimSpace(commit)
-
 	if err := os.RemoveAll(filepath.Join(destDir, ".git")); err != nil {
 		return "", fmt.Errorf("removing .git from %s: %w", destDir, err)
 	}
-	return commit, nil
+	return strings.TrimSpace(commit), nil
 }
 
 // isCommitID reports whether ref is a full SHA-1 or SHA-256 object name.
@@ -93,14 +92,8 @@ func validateRef(ref string) error {
 	return nil
 }
 
-func run(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
-
-func output(name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
+func git(args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	return string(out), err

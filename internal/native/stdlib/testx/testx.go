@@ -3,9 +3,11 @@ package testx
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
@@ -74,12 +76,7 @@ func (r *Registry) Counts() (pass, fail, skip int) {
 }
 
 func (r *Registry) Failed() bool {
-	for _, res := range r.Results {
-		if res.Status == StatusFail {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(r.Results, func(res Result) bool { return res.Status == StatusFail })
 }
 
 func (r *Registry) Aborted() bool { return r.aborted }
@@ -91,9 +88,7 @@ func RegisterTestPreload(v *vm.VM) {
 }
 
 func Install(v *vm.VM, r *Registry) {
-	vm.RegisterPreload(v, "test", func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		return []vm.Value{r.module()}
-	})
+	native.Preload(v, "test", r.module)
 }
 
 func StandaloneReporter(w *os.File) func(Result) {
@@ -128,12 +123,8 @@ func FormatDuration(d time.Duration) string {
 }
 
 func (r *Registry) module() *vm.Table {
-	m := vm.NewTable(0, 2)
-	methods := vm.NewTable(0, 24)
-
-	set := func(name string, fn func(*vm.VM, []vm.Value) []vm.Value) {
-		methods.Set(name, &vm.GoFunc{Name: "test:" + name, Fn: fn})
-	}
+	methods := native.NewMethods("test:")
+	set := methods.Add
 
 	runTest := func(v *vm.VM, args []vm.Value) []vm.Value {
 		name := vm.StringArg("test.test", 1, args)
@@ -173,11 +164,7 @@ func (r *Registry) module() *vm.Table {
 	registerAssertions(set)
 
 	methods.Set("VERSION", Version)
-
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	return methods.Module("").Table
 }
 
 func (r *Registry) currentScope() *scope {

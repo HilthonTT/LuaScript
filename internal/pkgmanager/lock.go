@@ -1,10 +1,5 @@
 package pkgmanager
 
-import (
-	"encoding/json"
-	"os"
-)
-
 type Lock struct {
 	Packages map[string]LockEntry `json:"packages"`
 }
@@ -16,22 +11,21 @@ type LockEntry struct {
 	Commit string `json:"commit"`
 }
 
+// pins reports whether the entry was made for spec. Entries without a ref
+// predate its recording.
+func (l LockEntry) pins(spec Spec) bool {
+	return l.Source == spec.Source && (l.Ref == "" || l.Ref == spec.Ref)
+}
+
 func LoadLock(path string) (*Lock, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return &Lock{Packages: map[string]LockEntry{}}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var l Lock
-	if err := json.Unmarshal(data, &l); err != nil {
+	l := &Lock{}
+	if _, err := readJSON(path, l); err != nil {
 		return nil, err
 	}
 	if l.Packages == nil {
 		l.Packages = map[string]LockEntry{}
 	}
-	return &l, nil
+	return l, nil
 }
 
 func (l *Lock) Save(path string) error {

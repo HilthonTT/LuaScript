@@ -9,105 +9,61 @@ import (
 )
 
 func RegisterMathPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "math", mathLoader)
+	native.Preload(v, "math", newMath)
 }
 
-func mathLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := newMath()
-	mod.Set("VERSION", "0.1.0")
+var constants = map[string]vm.Value{
+	"e": math.E, "pi": math.Pi, "phi": math.Phi,
+	"sqrt2": math.Sqrt2, "sqrte": math.SqrtE, "sqrtpi": math.SqrtPi, "sqrtphi": math.SqrtPhi,
+	"ln2": math.Ln2, "log2e": math.Log2E, "ln10": math.Ln10, "log10e": math.Log10E,
 
-	mod.Set("e", math.E)
-	mod.Set("pi", math.Pi)
-	mod.Set("phi", math.Phi)
+	"maxfloat32": math.MaxFloat32, "smallestnonzerofloat32": math.SmallestNonzeroFloat32,
+	"maxfloat64": math.MaxFloat64, "smallestnonzerofloat64": math.SmallestNonzeroFloat64,
+	"huge": math.Inf(1), "nan": math.NaN(),
 
-	mod.Set("sqrt2", math.Sqrt2)
-	mod.Set("sqrte", math.SqrtE)
-	mod.Set("sqrtpi", math.SqrtPi)
-	mod.Set("sqrtphi", math.SqrtPhi)
-
-	mod.Set("ln2", math.Ln2)
-	mod.Set("log2e", math.Log2E)
-	mod.Set("ln10", math.Ln10)
-	mod.Set("log10e", math.Log10E)
-
-	mod.Set("maxfloat32", math.MaxFloat32)
-	mod.Set("smallestnonzerofloat32", math.SmallestNonzeroFloat32)
-	mod.Set("maxfloat64", math.MaxFloat64)
-	mod.Set("smallestnonzerofloat64", math.SmallestNonzeroFloat64)
-
-	mod.Set("maxint", math.MaxInt)
-	mod.Set("minint", math.MinInt)
-	mod.Set("maxint8", math.MaxInt8)
-	mod.Set("minint8", math.MinInt8)
-	mod.Set("maxint16", math.MaxInt16)
-	mod.Set("minint16", math.MinInt16)
-	mod.Set("maxint32", math.MaxInt32)
-	mod.Set("minint32", math.MinInt32)
-	mod.Set("maxint64", math.MaxInt64)
-	mod.Set("minint64", math.MinInt64)
-	mod.Set("maxuint8", math.MaxUint8)
-	mod.Set("maxuint16", math.MaxUint16)
-	mod.Set("maxuint32", math.MaxUint32)
-
-	mod.Set("huge", math.Inf(1))
-	mod.Set("nan", math.NaN())
-
-	return []vm.Value{mod}
+	// Integers must be int64: a plain Go int is opaque userdata to scripts.
+	"maxint": int64(math.MaxInt), "minint": int64(math.MinInt),
+	"maxint8": int64(math.MaxInt8), "minint8": int64(math.MinInt8),
+	"maxint16": int64(math.MaxInt16), "minint16": int64(math.MinInt16),
+	"maxint32": int64(math.MaxInt32), "minint32": int64(math.MinInt32),
+	"maxint64": int64(math.MaxInt64), "minint64": int64(math.MinInt64),
+	"maxuint8": int64(math.MaxUint8), "maxuint16": int64(math.MaxUint16), "maxuint32": int64(math.MaxUint32),
 }
 
-func unary(name string, fn func(float64) float64) *vm.GoFunc {
-	return &vm.GoFunc{Name: "math:" + name, Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := vm.FloatArg(name, 1, args)
-		return []vm.Value{fn(x)}
-	}}
+var unary = map[string]func(float64) float64{
+	"cos": math.Cos, "cosh": math.Cosh, "sin": math.Sin, "sinh": math.Sinh, "tan": math.Tan, "tanh": math.Tanh,
+	"acos": math.Acos, "acosh": math.Acosh, "asin": math.Asin, "asinh": math.Asinh, "atan": math.Atan, "atanh": math.Atanh,
+	"exp": math.Exp, "sqrt": math.Sqrt, "cbrt": math.Cbrt, "erf": math.Erf, "erfc": math.Erfc,
+	"deg": func(x float64) float64 { return x * (180 / math.Pi) },
+	"rad": func(x float64) float64 { return x * (math.Pi / 180) },
 }
 
 func newMath() *vm.Table {
-	m := vm.NewTable(0, 8)
-	methods := vm.NewTable(0, 32)
+	methods := native.NewMethods("math:")
 
-	methods.Set("abs", &vm.GoFunc{Name: "math:abs", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	for name, fn := range unary {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{fn(vm.FloatArg(name, 1, args))}
+		})
+	}
+
+	methods.Add("abs", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		if i, ok := vm.AnyArg("abs", 1, args).(int64); ok {
-			if i < 0 {
-				return []vm.Value{-i}
-			}
-			return []vm.Value{i}
+			return []vm.Value{max(i, -i)}
 		}
-		x := vm.FloatArg("abs", 1, args)
-		return []vm.Value{math.Abs(x)}
-	}})
+		return []vm.Value{math.Abs(vm.FloatArg("abs", 1, args))}
+	})
+	for name, round := range map[string]func(float64) float64{"floor": math.Floor, "ceil": math.Ceil} {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			i, f, isInt, _ := vm.NumArg(name, 1, args)
+			if isInt { // a float would lose digits above 2^53
+				return []vm.Value{i}
+			}
+			return []vm.Value{toIntIfPossible(round(f))}
+		})
+	}
 
-	methods.Set("cos", unary("cos", math.Cos))
-	methods.Set("cosh", unary("cosh", math.Cosh))
-	methods.Set("sin", unary("sin", math.Sin))
-	methods.Set("sinh", unary("sinh", math.Sinh))
-	methods.Set("tan", unary("tan", math.Tan))
-	methods.Set("tanh", unary("tanh", math.Tanh))
-	methods.Set("acos", unary("acos", math.Acos))
-	methods.Set("acosh", unary("acosh", math.Acosh))
-	methods.Set("asin", unary("asin", math.Asin))
-	methods.Set("asinh", unary("asinh", math.Asinh))
-	methods.Set("atan", unary("atan", math.Atan))
-	methods.Set("atanh", unary("atanh", math.Atanh))
-	methods.Set("exp", unary("exp", math.Exp))
-	methods.Set("sqrt", unary("sqrt", math.Sqrt))
-	methods.Set("cbrt", unary("cbrt", math.Cbrt))
-	methods.Set("erf", unary("erf", math.Erf))
-	methods.Set("erfc", unary("erfc", math.Erfc))
-	methods.Set("deg", unary("deg", deg))
-	methods.Set("rad", unary("rad", rad))
-
-	methods.Set("floor", &vm.GoFunc{Name: "math:floor", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := vm.FloatArg("floor", 1, args)
-		return []vm.Value{toIntIfPossible(math.Floor(x))}
-	}})
-
-	methods.Set("ceil", &vm.GoFunc{Name: "math:ceil", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		x := vm.FloatArg("ceil", 1, args)
-		return []vm.Value{toIntIfPossible(math.Ceil(x))}
-	}})
-
-	methods.Set("fmod", &vm.GoFunc{Name: "math:fmod", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("fmod", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		if len(args) >= 2 {
 			if xi, okx := args[0].(int64); okx {
 				if yi, oky := args[1].(int64); oky {
@@ -121,9 +77,9 @@ func newMath() *vm.Table {
 		x := vm.FloatArg("x", 1, args)
 		y := vm.FloatArg("y", 2, args)
 		return []vm.Value{math.Mod(x, y)}
-	}})
+	})
 
-	methods.Set("log", &vm.GoFunc{Name: "math:log", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("log", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		x := vm.FloatArg("x", 1, args)
 		if len(args) >= 2 && args[1] != nil {
 			base := vm.FloatArg("base", 2, args)
@@ -137,15 +93,21 @@ func newMath() *vm.Table {
 			}
 		}
 		return []vm.Value{math.Log(x)}
-	}})
+	})
 
-	methods.Set("modf", &vm.GoFunc{Name: "math:modf", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		value := vm.FloatArg("value", 1, args)
-		intPart, fracPart := math.Modf(value)
+	methods.Add("modf", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		i, f, isInt, _ := vm.NumArg("value", 1, args)
+		if isInt {
+			return []vm.Value{i, 0.0}
+		}
+		intPart, fracPart := math.Modf(f)
+		if math.IsInf(f, 0) {
+			fracPart = 0
+		}
 		return []vm.Value{toIntIfPossible(intPart), fracPart}
-	}})
+	})
 
-	methods.Set("tointeger", &vm.GoFunc{Name: "math:tointeger", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("tointeger", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		switch vm.AnyArg("tointeger", 1, args).(type) {
 		case int64, float64:
 			if i, ok := vm.ToInteger(args[0]); ok {
@@ -153,15 +115,15 @@ func newMath() *vm.Table {
 			}
 		}
 		return []vm.Value{nil}
-	}})
+	})
 
-	methods.Set("ult", &vm.GoFunc{Name: "math:ult", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("ult", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		x := vm.IntArg("m", 1, args)
 		y := vm.IntArg("n", 2, args)
 		return []vm.Value{uint64(x) < uint64(y)}
-	}})
+	})
 
-	methods.Set("random", &vm.GoFunc{Name: "math:random", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("random", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		switch len(args) {
 		case 0:
 			return []vm.Value{rand.Float64()}
@@ -186,49 +148,47 @@ func newMath() *vm.Table {
 			}
 			return []vm.Value{lower + int64(rand.Uint64()%(span+1))}
 		}
-	}})
+	})
 
-	methods.Set("pow", &vm.GoFunc{Name: "math:pow", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("pow", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		x := vm.FloatArg("x", 1, args)
 		y := vm.FloatArg("y", 2, args)
 		return []vm.Value{math.Pow(x, y)}
-	}})
+	})
 
-	methods.Set("max", &vm.GoFunc{Name: "math:max", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{native.MaxOf(numbersArg("math.max", args))}
-	}})
-
-	methods.Set("min", &vm.GoFunc{Name: "math:min", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{native.MinOf(numbersArg("math.min", args))}
-	}})
-
-	methods.Set("mean", &vm.GoFunc{Name: "math:mean", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	for name, sign := range map[string]int{"max": 1, "min": -1} {
+		methods.Add(name, func(_ *vm.VM, args []vm.Value) []vm.Value {
+			return []vm.Value{extreme("math."+name, args, sign)}
+		})
+	}
+	methods.Add("mean", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		return []vm.Value{native.Meanf(numbersArg("math.mean", args))}
-	}})
+	})
 
-	methods.Set("variance", &vm.GoFunc{Name: "math:variance", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{native.Variancef(numericTableArg("math.variance", args))}
-	}})
+	methods.Add("variance", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{native.Variancef(floatsArg("math.variance", args))}
+	})
 
-	methods.Set("standard_deviation", &vm.GoFunc{Name: "math:standard_deviation", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{native.Stddevf(numericTableArg("math.standard_deviation", args))}
-	}})
+	methods.Add("standard_deviation", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{native.Stddevf(floatsArg("math.standard_deviation", args))}
+	})
 
-	methods.Set("softmax", &vm.GoFunc{Name: "math:softmax", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		return []vm.Value{floatSliceToTable(native.Softmax(numericTableArg("math.softmax", args)))}
-	}})
+	methods.Add("softmax", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		return []vm.Value{native.Array(native.Softmax(floatsArg("math.softmax", args)))}
+	})
 
-	methods.Set("clamp", &vm.GoFunc{Name: "math:clamp", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("clamp", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		x := vm.FloatArg("x", 1, args)
 		min := vm.FloatArg("min", 2, args)
 		max := vm.FloatArg("max", 3, args)
 		return []vm.Value{native.Clamp(x, min, max)}
-	}})
+	})
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	m.SetMetatable(mt)
-	return m
+	mod := methods.Module("0.1.0").Table
+	for name, value := range constants {
+		mod.Set(name, value)
+	}
+	return mod
 }
 
 func toIntIfPossible(f float64) vm.Value {
@@ -238,52 +198,53 @@ func toIntIfPossible(f float64) vm.Value {
 	return f
 }
 
-func numbersArg(site string, args []vm.Value) []float64 {
-	var nums []float64
+// numberList returns the arguments, or the elements of a lone array argument.
+func numberList(site string, args []vm.Value) []vm.Value {
+	list := args
 	if len(args) == 1 {
 		if t, ok := args[0].(*vm.Table); ok {
-			nums = floatSliceFromTable(site, t)
+			native.Floats(site, t) // every element must be a number
+			list = make([]vm.Value, t.Len())
+			for i := range list {
+				list[i] = t.Get(int64(i + 1))
+			}
 		}
 	}
-	if nums == nil {
-		nums = make([]float64, len(args))
-		for i := range args {
-			nums[i] = vm.FloatArg(site, i+1, args)
-		}
-	}
-	if len(nums) == 0 {
+	if len(list) == 0 {
 		panic(vm.Errorf("bad argument #1 to '%s' (number or non-empty array expected)", site))
+	}
+	return list
+}
+
+func numbersArg(site string, args []vm.Value) []float64 {
+	list := numberList(site, args)
+	nums := make([]float64, len(list))
+	for i := range list {
+		nums[i] = vm.FloatArg(site, i+1, list)
 	}
 	return nums
 }
 
-func numericTableArg(site string, args []vm.Value) []float64 {
-	t := vm.TableArg(site, 1, args)
-	return floatSliceFromTable(site, t)
-}
-
-func floatSliceFromTable(site string, t *vm.Table) []float64 {
-	arr, err := native.ExtractArray(t)
-	if err != nil {
-		panic(vm.Errorf("%s: %s", site, err.Error()))
-	}
-
-	switch a := arr.(type) {
-	case []int64:
-		out := make([]float64, len(a))
-		for i, v := range a {
-			out[i] = float64(v)
+// extreme returns the largest (sign 1) or smallest (sign -1) number unchanged,
+// so an integer stays one.
+func extreme(site string, args []vm.Value, sign int) vm.Value {
+	var best vm.Value
+	list := numberList(site, args)
+	for n := range list {
+		i, f, isInt, _ := vm.NumArg(site, n+1, list)
+		var x vm.Value = f
+		if isInt {
+			x = i
 		}
-		return out
-	case []float64:
-		return a
-	default:
-		panic(vm.Errorf("%s: expected an array of numbers", site))
+		if best == nil {
+			best = x
+		} else if order, _ := native.Compare(x, best); order*sign > 0 {
+			best = x
+		}
 	}
+	return best
 }
 
-func floatSliceToTable(xs []float64) *vm.Table {
-	t := vm.NewTable(len(xs), 0)
-	native.WriteBack(t, xs)
-	return t
+func floatsArg(site string, args []vm.Value) []float64 {
+	return native.Floats(site, vm.TableArg(site, 1, args))
 }

@@ -2,6 +2,7 @@ package compression
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -60,15 +61,8 @@ func HuffEncoding(node *Node, prefix []bool, codes map[rune][]bool) {
 		codes[node.symbol] = prefix
 		return
 	}
-
-	prefixLeft := make([]bool, len(prefix))
-	copy(prefixLeft, prefix)
-	prefixLeft = append(prefixLeft, false)
-	HuffEncoding(node.left, prefixLeft, codes)
-	prefixRight := make([]bool, len(prefix))
-	copy(prefixRight, prefix)
-	prefixRight = append(prefixRight, true)
-	HuffEncoding(node.right, prefixRight, codes)
+	HuffEncoding(node.left, append(slices.Clone(prefix), false), codes)
+	HuffEncoding(node.right, append(slices.Clone(prefix), true), codes)
 }
 
 func HuffEncode(codes map[rune][]bool, in string) []bool {

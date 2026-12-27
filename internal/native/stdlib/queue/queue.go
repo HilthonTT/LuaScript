@@ -6,24 +6,19 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterQueuePreload(v *vm.VM) {
-	vm.RegisterPreload(v, "queue", queueLoader)
+	native.Preload(v, "queue", newModule)
 }
 
-func queueLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := vm.NewTable(0, 2)
-	mod.Set("VERSION", "0.1.0")
+func newModule() *vm.Table {
+	methods := native.NewMethods("queue:")
 
-	methods := vm.NewTable(0, 4)
-
-	methods.Set("new", &vm.GoFunc{Name: "queue:new", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		var opts *vm.Table
-		if len(args) > 0 && args[0] != nil {
-			opts = vm.TableArg("queue.new", 1, args)
-		}
+	methods.Add("new", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		opts := native.OptTable("queue.new", 1, args)
 		capacity := 0
 		var onError vm.Value
 		if opts != nil {
@@ -33,19 +28,19 @@ func queueLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 			}
 		}
 		return []vm.Value{wrapQueue(NewDispatcher(capacity), onError)}
-	}})
+	})
 
-	methods.Set("channel", &vm.GoFunc{Name: "queue:channel", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("channel", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		capacity := vm.OptInt("queue.channel", 1, args, 0)
 		// The buffer is allocated up front: make(chan, 1e12) is a fatal
 		// out-of-memory that pcall cannot catch.
 		if capacity > maxChannelCapacity {
 			panic(vm.Errorf("queue.channel: capacity must be at most %d, got %d", int64(maxChannelCapacity), capacity))
 		}
-		return []vm.Value{wrapChannel(NewChannel(int(capacity)), nil)}
-	}})
+		return []vm.Value{wrapChannel(NewChannel(int(capacity)), false, nil)}
+	})
 
-	methods.Set("after", &vm.GoFunc{Name: "queue:after", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("after", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		ms := vm.IntArg("queue.after", 1, args)
 		var val vm.Value = true
 		if len(args) > 1 && args[1] != nil {
@@ -62,10 +57,10 @@ func queueLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 			case <-c.done:
 			}
 		}()
-		return []vm.Value{wrapChannel(c, nil)}
-	}})
+		return []vm.Value{wrapChannel(c, true, nil)}
+	})
 
-	methods.Set("tick", &vm.GoFunc{Name: "queue:tick", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("tick", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		ms := vm.IntArg("queue.tick", 1, args)
 		if ms <= 0 {
 			panic(vm.Errorf("bad argument #1 to 'queue.tick' (interval must be > 0, got %d)", ms))
@@ -83,29 +78,20 @@ func queueLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
 				}
 			}
 		}()
-		return []vm.Value{wrapChannel(c, c.Close)}
-	}})
+		return []vm.Value{wrapChannel(c, true, c.Close)}
+	})
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	mod.SetMetatable(mt)
-	return []vm.Value{mod}
+	return methods.Module("0.1.0").Table
 }
 
 func wrapQueue(d *Dispatcher, onError vm.Value) *vm.Table {
-	o := vm.NewTable(0, 1)
-	methods := vm.NewTable(0, 8)
-
+	methods := native.NewMethods("queue:")
 	var nextID uint64
 
-	methods.Set("push", &vm.GoFunc{Name: "queue:push", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:push", 1, args)
-		fn := funcArg("queue:push", 2, args)
+	methods.Method("push", func(_ *vm.VM, args []vm.Value) []vm.Value {
+		fn := native.FuncArg("queue:push", 2, args)
 
-		var opts *vm.Table
-		if len(args) > 2 && args[2] != nil {
-			opts = vm.TableArg("queue:push", 3, args)
-		}
+		opts := native.OptTable("queue:push", 3, args)
 
 		j := &Job{Fn: fn}
 		if opts != nil {
@@ -137,58 +123,48 @@ func wrapQueue(d *Dispatcher, onError vm.Value) *vm.Table {
 			return []vm.Value{nil, err.Error()}
 		}
 		return []vm.Value{j.ID}
-	}})
+	})
 
-	methods.Set("run", &vm.GoFunc{Name: "queue:run", Fn: func(machine *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:run", 1, args)
+	methods.Method("run", func(machine *vm.VM, _ []vm.Value) []vm.Value {
 		return []vm.Value{pump(machine, d, onError, true, 0)}
-	}})
+	})
 
-	methods.Set("poll", &vm.GoFunc{Name: "queue:poll", Fn: func(machine *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:poll", 1, args)
+	methods.Method("poll", func(machine *vm.VM, args []vm.Value) []vm.Value {
 		max := vm.OptInt("queue:poll", 2, args, 0)
 		return []vm.Value{pump(machine, d, onError, false, max)}
-	}})
+	})
 
-	methods.Set("stop", &vm.GoFunc{Name: "queue:stop", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:stop", 1, args)
+	methods.Method("stop", func(*vm.VM, []vm.Value) []vm.Value {
 		d.Stop()
 		return nil
-	}})
-	methods.Set("is_stopped", &vm.GoFunc{Name: "queue:is_stopped", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:is_stopped", 1, args)
+	})
+	methods.Method("is_stopped", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{d.Stopped()}
-	}})
-	methods.Set("size", &vm.GoFunc{Name: "queue:size", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:size", 1, args)
+	})
+	methods.Method("size", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{int64(d.Len())}
-	}})
-	methods.Set("empty", &vm.GoFunc{Name: "queue:empty", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:empty", 1, args)
+	})
+	methods.Method("empty", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{d.Len() == 0}
-	}})
-	methods.Set("clear", &vm.GoFunc{Name: "queue:clear", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:clear", 1, args)
+	})
+	methods.Method("clear", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{int64(d.Clear())}
-	}})
-	methods.Set("metrics", &vm.GoFunc{Name: "queue:metrics", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("queue:metrics", 1, args)
+	})
+	methods.Method("metrics", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{metricsTable(d)}
-	}})
+	})
 
-	mt := vm.NewTable(0, 3)
-	mt.Set("__index", methods)
-	mt.Set("__len", &vm.GoFunc{Name: "queue:__len", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	o, mt := methods.Object()
+	mt.Add("__len", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{int64(d.Len())}
-	}})
-	mt.Set("__tostring", &vm.GoFunc{Name: "queue:__tostring", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	})
+	mt.Add("__tostring", func(*vm.VM, []vm.Value) []vm.Value {
 		if d.Stopped() {
 			return []vm.Value{fmt.Sprintf("queue(pending=%d, stopped)", d.Len())}
 		}
 		return []vm.Value{fmt.Sprintf("queue(pending=%d)", d.Len())}
-	}})
-	o.SetMetatable(mt)
-	return o
+	})
+	return o.Table
 }
 
 func pump(machine *vm.VM, d *Dispatcher, onError vm.Value, blocking bool, max int64) int64 {
@@ -277,15 +253,17 @@ func metricsTable(d *Dispatcher) *vm.Table {
 	return t
 }
 
-func wrapChannel(c *Channel, stop func()) *vm.Table {
-	o := vm.NewTable(0, 1)
-	methods := vm.NewTable(0, 8)
+// wrapChannel exposes c to scripts. Everything that can touch a channel from a
+// script runs on this one goroutine, so a wait without a timeout only ends if
+// c has a Go producer (fed); any other would hang the process for good.
+func wrapChannel(c *Channel, fed bool, stop func()) *vm.Table {
+	methods := native.NewMethods("channel:")
 
-	methods.Set("send", &vm.GoFunc{Name: "channel:send", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:send", 1, args)
+	methods.Method("send", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		v := sendValue("channel:send", args)
-		timeout := time.Duration(-1)
-		if len(args) > 2 && args[2] != nil {
+		wait := len(args) > 2 && args[2] != nil
+		var timeout time.Duration
+		if wait {
 			timeout = durationMS(vm.IntArg("channel:send", 3, args))
 		}
 		switch c.Send(v, timeout) {
@@ -294,12 +272,14 @@ func wrapChannel(c *Channel, stop func()) *vm.Table {
 		case Closed:
 			panic(vm.Errorf("channel:send: send on closed channel"))
 		default:
+			if !wait {
+				panic(vm.Errorf("channel:send: deadlock: the channel is full and nothing else can receive (pass a timeout or use try_send)"))
+			}
 			return []vm.Value{false, "timeout"}
 		}
-	}})
+	})
 
-	methods.Set("try_send", &vm.GoFunc{Name: "channel:try_send", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:try_send", 1, args)
+	methods.Method("try_send", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		v := sendValue("channel:try_send", args)
 		switch c.Send(v, 0) {
 		case OK:
@@ -309,60 +289,57 @@ func wrapChannel(c *Channel, stop func()) *vm.Table {
 		default:
 			return []vm.Value{false, "full"}
 		}
-	}})
+	})
 
-	methods.Set("receive", &vm.GoFunc{Name: "channel:receive", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:receive", 1, args)
+	methods.Method("receive", func(_ *vm.VM, args []vm.Value) []vm.Value {
 		timeout := time.Duration(-1)
 		if len(args) > 1 && args[1] != nil {
 			timeout = durationMS(vm.IntArg("channel:receive", 2, args))
+		} else if !fed {
+			v, r := c.Receive(0)
+			if r == Timeout {
+				panic(vm.Errorf("channel:receive: deadlock: the channel is empty and nothing else can send (pass a timeout or use try_receive)"))
+			}
+			return receiveResults(v, r)
 		}
 		return receiveResults(c.Receive(timeout))
-	}})
+	})
 
-	methods.Set("try_receive", &vm.GoFunc{Name: "channel:try_receive", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:try_receive", 1, args)
+	methods.Method("try_receive", func(*vm.VM, []vm.Value) []vm.Value {
 		return receiveResults(c.Receive(0))
-	}})
+	})
 
-	methods.Set("close", &vm.GoFunc{Name: "channel:close", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:close", 1, args)
+	methods.Method("close", func(*vm.VM, []vm.Value) []vm.Value {
 		c.Close()
 		return nil
-	}})
-	methods.Set("is_closed", &vm.GoFunc{Name: "channel:is_closed", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:is_closed", 1, args)
+	})
+	methods.Method("is_closed", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{c.IsClosed()}
-	}})
-	methods.Set("len", &vm.GoFunc{Name: "channel:len", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:len", 1, args)
+	})
+	methods.Method("len", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{int64(c.Len())}
-	}})
-	methods.Set("cap", &vm.GoFunc{Name: "channel:cap", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-		_ = vm.TableArg("channel:cap", 1, args)
+	})
+	methods.Method("cap", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{int64(c.Cap())}
-	}})
+	})
 	if stop != nil {
-		methods.Set("stop", &vm.GoFunc{Name: "channel:stop", Fn: func(_ *vm.VM, args []vm.Value) []vm.Value {
-			_ = vm.TableArg("channel:stop", 1, args)
+		methods.Method("stop", func(*vm.VM, []vm.Value) []vm.Value {
 			stop()
 			return nil
-		}})
+		})
 	}
 
-	mt := vm.NewTable(0, 3)
-	mt.Set("__index", methods)
-	mt.Set("__len", &vm.GoFunc{Name: "channel:__len", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	o, mt := methods.Object()
+	mt.Add("__len", func(*vm.VM, []vm.Value) []vm.Value {
 		return []vm.Value{int64(c.Len())}
-	}})
-	mt.Set("__tostring", &vm.GoFunc{Name: "channel:__tostring", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
+	})
+	mt.Add("__tostring", func(*vm.VM, []vm.Value) []vm.Value {
 		if c.IsClosed() {
 			return []vm.Value{fmt.Sprintf("channel(%d/%d, closed)", c.Len(), c.Cap())}
 		}
 		return []vm.Value{fmt.Sprintf("channel(%d/%d)", c.Len(), c.Cap())}
-	}})
-	o.SetMetatable(mt)
-	return o
+	})
+	return o.Table
 }
 
 func receiveResults(v vm.Value, r Result) []vm.Value {
@@ -382,23 +359,11 @@ func sendValue(site string, args []vm.Value) vm.Value {
 	return args[1]
 }
 
-func funcArg(site string, n int, args []vm.Value) vm.Value {
-	if n < 1 || n > len(args) {
-		panic(vm.Errorf("bad argument #%d to '%s' (function expected)", n, site))
-	}
-	switch args[n-1].(type) {
-	case *vm.Closure, *vm.GoFunc:
-		return args[n-1]
-	}
-	panic(vm.Errorf("bad argument #%d to '%s' (function expected, got %s)", n, site, vm.TypeName(args[n-1])))
-}
-
 func callableField(site, field string, v vm.Value) vm.Value {
-	switch v.(type) {
-	case *vm.Closure, *vm.GoFunc:
-		return v
+	if !native.IsFunction(v) {
+		panic(vm.Errorf("bad option '%s' to '%s' (function expected, got %s)", field, site, vm.TypeName(v)))
 	}
-	panic(vm.Errorf("bad option '%s' to '%s' (function expected, got %s)", field, site, vm.TypeName(v)))
+	return v
 }
 
 func optIntField(t *vm.Table, field string, dflt int64) int64 {
@@ -419,10 +384,7 @@ func optIntField(t *vm.Table, field string, dflt int64) int64 {
 }
 
 func durationMS(ms int64) time.Duration {
-	if ms <= 0 {
-		return 0
-	}
-	return time.Duration(ms) * time.Millisecond
+	return native.Duration(float64(ms), time.Millisecond)
 }
 
 func millis(d time.Duration) float64 {

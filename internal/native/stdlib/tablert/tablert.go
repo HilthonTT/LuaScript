@@ -1,6 +1,9 @@
 package tablert
 
-import "github.com/hilthontt/luascript/v3/internal/vm"
+import (
+	"github.com/hilthontt/luascript/v3/internal/native"
+	"github.com/hilthontt/luascript/v3/internal/vm"
+)
 
 const (
 	spreadGlobalName     = "__tbl_spread"
@@ -46,15 +49,13 @@ func push(_ *vm.VM, args []vm.Value) []vm.Value {
 }
 
 func restArray(_ *vm.VM, args []vm.Value) []vm.Value {
-	src, ok := args[0].(*vm.Table)
+	src, ok := native.Arg(args, 1).(*vm.Table)
 	if !ok {
 		return []vm.Value{vm.NewTable(0, 0)}
 	}
 	from := int64(1)
-	if len(args) > 1 {
-		if n, isInt := args[1].(int64); isInt {
-			from = n
-		}
+	if n, ok := native.Arg(args, 2).(int64); ok {
+		from = max(n, 1)
 	}
 	n := src.Len()
 	out := vm.NewTable(int(max(0, n-from+1)), 0)
@@ -65,17 +66,15 @@ func restArray(_ *vm.VM, args []vm.Value) []vm.Value {
 }
 
 func restRecord(_ *vm.VM, args []vm.Value) []vm.Value {
-	src, ok := args[0].(*vm.Table)
+	src, ok := native.Arg(args, 1).(*vm.Table)
 	if !ok {
 		return []vm.Value{vm.NewTable(0, 0)}
 	}
 	skip := map[string]bool{}
-	if len(args) > 1 {
-		if keys, isTable := args[1].(*vm.Table); isTable {
-			for i := int64(1); i <= keys.Len(); i++ {
-				if s, isStr := keys.Get(i).(string); isStr {
-					skip[s] = true
-				}
+	if keys, ok := native.Arg(args, 2).(*vm.Table); ok {
+		for i := int64(1); i <= keys.Len(); i++ {
+			if s, isStr := keys.Get(i).(string); isStr {
+				skip[s] = true
 			}
 		}
 	}

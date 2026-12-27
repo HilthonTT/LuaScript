@@ -104,3 +104,49 @@ func TestCompareValues(t *testing.T) {
 		t.Fatal("number should sort before string")
 	}
 }
+
+func TestNegativeRowCounts(t *testing.T) {
+	d := frame([]string{"x"}, map[string][]vm.Value{"x": {int64(1)}})
+	d.render(-1) // indexed an empty slice
+	if d.headRows(-1).n != 0 || d.tailRows(-1).n != 0 || d.tailRows(9).n != 1 {
+		t.Error("head and tail must clamp to the rows there are")
+	}
+}
+
+func TestGroupByNaNAndEqualNumbers(t *testing.T) {
+	d := frame([]string{"k", "v"}, map[string][]vm.Value{
+		"k": {math.NaN(), int64(1), math.NaN(), 1.0},
+		"v": {int64(1), int64(2), int64(3), int64(4)},
+	})
+	aggs := vm.NewTable(0, 1)
+	aggs.Set("v", "sum")
+	g := d.groupBy("k", aggs)
+	if g.n != 2 || g.cols["v_sum"][0] != 4.0 || g.cols["v_sum"][1] != 6.0 {
+		t.Errorf("groups = %v, sums = %v; want one NaN group and one for 1 and 1.0", g.cols["k"], g.cols["v_sum"])
+	}
+}
+
+func TestRenameOntoAnotherColumnRaises(t *testing.T) {
+	d := frame([]string{"a", "b"}, map[string][]vm.Value{"a": {int64(1)}, "b": {int64(2)}})
+	swap := vm.NewTable(0, 2)
+	swap.Set("a", "b")
+	swap.Set("b", "a")
+	if got := d.rename(swap); got.cols["b"][0] != int64(1) || got.cols["a"][0] != int64(2) {
+		t.Errorf("swapping names gave %v", got.cols)
+	}
+	clash := vm.NewTable(0, 1)
+	clash.Set("a", "b")
+	defer func() {
+		if recover() == nil {
+			t.Error("renaming a to b silently dropped a column")
+		}
+	}()
+	d.rename(clash)
+}
+
+func TestMissingValuesAreEmptyInCSV(t *testing.T) {
+	d := frame([]string{"a", "b"}, map[string][]vm.Value{"a": {int64(1)}, "b": {nil}})
+	if got := d.toCSV(); got != "a,b\n1,\n" {
+		t.Errorf("toCSV = %q", got)
+	}
+}

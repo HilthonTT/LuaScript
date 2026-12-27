@@ -23,6 +23,11 @@ func TestParseSpec(t *testing.T) {
 		{"https://github.com/alice/router", "", "", "", true},
 		{"git@github.com:alice/router", "", "", "", true},
 		{"router", "", "", "", true},
+		{"github.com/alice/../bob/router", "", "", "", true},
+		{"github.com/alice//router", "", "", "", true},
+		{"github.com/alice/router?x=/y", "", "", "", true},
+		{"github.com/alice/rou\nter", "", "", "", true},
+		{"alice@github.com/alice/router@v1", "", "", "", true},
 	}
 	for _, tc := range tests {
 		got, err := ParseSpec(tc.in)
@@ -51,13 +56,18 @@ func TestCloneURL(t *testing.T) {
 	if got, want := s.CloneURL(), "https://github.com/alice/router.git"; got != want {
 		t.Errorf("CloneURL() = %q, want %q", got, want)
 	}
+	s, _ = ParseSpec("github.com/alice/thing.git")
+	if got, want := s.CloneURL(), "https://github.com/alice/thing.git"; got != want {
+		t.Errorf("CloneURL() = %q, want %q", got, want)
+	}
+	s, _ = ParseSpec("github.com/alice/router@v1")
 	if got, want := s.String(), "github.com/alice/router@v1"; got != want {
 		t.Errorf("String() = %q, want %q", got, want)
 	}
 }
 
 func TestValidName(t *testing.T) {
-	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, "../escape", "x..y"} {
+	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, "../escape", "x..y", "a:b", "con.", "-x", ".git", "a b", "a\n"} {
 		if err := validName(bad); err == nil {
 			t.Errorf("validName(%q): expected error", bad)
 		}

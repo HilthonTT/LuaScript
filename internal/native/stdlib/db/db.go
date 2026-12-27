@@ -2,32 +2,29 @@ package db
 
 import (
 	"database/sql"
+	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hilthontt/luascript/v3/internal/native"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
 
 func RegisterDBPreload(v *vm.VM) {
-	vm.RegisterPreload(v, "db", dbLoader)
-}
-
-func dbLoader(_ *vm.VM, _ []vm.Value) []vm.Value {
-	mod := vm.NewTable(0, 4)
-	mod.Set("open", &vm.GoFunc{Name: "db.open", Fn: dbOpen})
-	mod.Set("drivers", &vm.GoFunc{Name: "db.drivers", Fn: dbDrivers})
-	mod.Set("placeholder", &vm.GoFunc{Name: "db.placeholder", Fn: dbPlaceholder})
-	mod.Set("VERSION", "0.2.0")
-	return []vm.Value{mod}
+	native.Preload(v, "db", func() *vm.Table {
+		mod := native.NewMethods("db.")
+		mod.Set("VERSION", "0.2.0")
+		mod.Add("open", dbOpen)
+		mod.Add("drivers", dbDrivers)
+		mod.Add("placeholder", dbPlaceholder)
+		return mod.Table
+	})
 }
 
 func dbDrivers(_ *vm.VM, _ []vm.Value) []vm.Value {
-	out := vm.NewTable(len(sql.Drivers()), 0)
-	for _, name := range availableDrivers() {
-		out.Append(name)
-	}
-	return []vm.Value{out}
+	return []vm.Value{native.Array(availableDrivers())}
 }
 
 func dbPlaceholder(_ *vm.VM, args []vm.Value) []vm.Value {
@@ -48,14 +45,10 @@ func dbOpen(_ *vm.VM, args []vm.Value) []vm.Value {
 	dataSource := vm.StringArg("db.open", 2, args)
 
 	resolved, err := resolveDriver(driverName)
-	if err != nil {
-		panic(vm.Errorf("db.open: %s", err.Error()))
-	}
+	native.Must("db.open", err)
 
 	handle, err := sql.Open(resolved, dataSource)
-	if err != nil {
-		panic(vm.Errorf("db.open: %s", err.Error()))
-	}
+	native.Must("db.open", err)
 	if isSQLite(resolved) && isMemoryDSN(dataSource) {
 		handle.SetMaxOpenConns(1)
 	}
@@ -67,46 +60,37 @@ func dbOpen(_ *vm.VM, args []vm.Value) []vm.Value {
 }
 
 func newConn(handle *sql.DB, driver string) *vm.Table {
-	conn := vm.NewTable(0, 2)
-	conn.Set("driver", driver)
+	methods := native.NewMethods("db:")
 
-	methods := vm.NewTable(0, 6)
-
-	methods.Set("exec", &vm.GoFunc{Name: "db:exec", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
+	methods.Add("exec", func(_ *vm.VM, a []vm.Value) []vm.Value {
 		query := vm.StringArg("db:exec", 2, a)
 		bindArgs := toDriverArgs(a[2:])
 
 		res, err := handle.Exec(query, bindArgs...)
-		if err != nil {
-			panic(vm.Errorf("db:exec: %s", err.Error()))
-		}
+		native.Must("db:exec", err)
 		n, _ := res.RowsAffected()
 		id, _ := res.LastInsertId()
-		return []vm.Value{int64(n), int64(id)}
-	}})
+		return []vm.Value{n, id}
+	})
 
-	methods.Set("placeholder", &vm.GoFunc{Name: "db:placeholder", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
+	methods.Add("placeholder", func(_ *vm.VM, a []vm.Value) []vm.Value {
 		n := vm.OptInt("db:placeholder", 2, a, 1)
 		if n < 1 {
 			panic(vm.Errorf("db:placeholder: index must be >= 1, got %d", n))
 		}
 		return []vm.Value{placeholder(driver, int(n))}
-	}})
+	})
 
-	methods.Set("query", &vm.GoFunc{Name: "db:query", Fn: func(_ *vm.VM, a []vm.Value) []vm.Value {
+	methods.Add("query", func(_ *vm.VM, a []vm.Value) []vm.Value {
 		query := vm.StringArg("db:query", 2, a)
 		bindArgs := toDriverArgs(a[2:])
 
 		rows, err := handle.Query(query, bindArgs...)
-		if err != nil {
-			panic(vm.Errorf("db:query: %s", err.Error()))
-		}
+		native.Must("db:query", err)
 		defer rows.Close()
 
 		cols, err := rows.Columns()
-		if err != nil {
-			panic(vm.Errorf("db:query columns: %s", err.Error()))
-		}
+		native.Must("db:query columns", err)
 		colTypes := columnTypeNames(rows, len(cols))
 
 		out := vm.NewTable(0, 0)
@@ -117,9 +101,7 @@ func newConn(handle *sql.DB, driver string) *vm.Table {
 			for i := range scan {
 				ptrs[i] = &scan[i]
 			}
-			if err := rows.Scan(ptrs...); err != nil {
-				panic(vm.Errorf("db:query scan: %s", err.Error()))
-			}
+			native.Must("db:query scan", rows.Scan(ptrs...))
 
 			row := vm.NewTable(0, len(cols))
 			for i, name := range cols {
@@ -128,30 +110,23 @@ func newConn(handle *sql.DB, driver string) *vm.Table {
 			out.Set(idx, row)
 			idx++
 		}
-		if err := rows.Err(); err != nil {
-			panic(vm.Errorf("db:query iter: %s", err.Error()))
-		}
+		native.Must("db:query iter", rows.Err())
 		return []vm.Value{out}
-	}})
+	})
 
-	methods.Set("ping", &vm.GoFunc{Name: "db:ping", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if err := handle.Ping(); err != nil {
-			panic(vm.Errorf("db:ping: %s", err.Error()))
-		}
+	methods.Add("ping", func(_ *vm.VM, _ []vm.Value) []vm.Value {
+		native.Must("db:ping", handle.Ping())
 		return nil
-	}})
+	})
 
-	methods.Set("close", &vm.GoFunc{Name: "db:close", Fn: func(_ *vm.VM, _ []vm.Value) []vm.Value {
-		if err := handle.Close(); err != nil {
-			panic(vm.Errorf("db:close: %s", err.Error()))
-		}
+	methods.Add("close", func(_ *vm.VM, _ []vm.Value) []vm.Value {
+		native.Must("db:close", handle.Close())
 		return nil
-	}})
+	})
 
-	mt := vm.NewTable(0, 1)
-	mt.Set("__index", methods)
-	conn.SetMetatable(mt)
-	return conn
+	conn, _ := methods.Object()
+	conn.Set("driver", driver)
+	return conn.Table
 }
 
 func toDriverArgs(vals []vm.Value) []any {
@@ -211,21 +186,22 @@ func coerceColumn(dbType string, v any) vm.Value {
 
 func goToLua(v any) vm.Value {
 	switch x := v.(type) {
-	case nil:
-		return nil
-	case bool:
-		return x
-	case int64:
-		return x
-	case float64:
-		return x
-	case string:
+	case nil, bool, int64, float64, string:
 		return x
 	case []byte:
 		return string(x)
 	case time.Time:
 		return x.Format(time.RFC3339Nano)
-	default:
-		return vm.ToString(x)
 	}
+	// Drivers also return narrower numbers, such as MySQL's float32.
+	switch r := reflect.ValueOf(v); {
+	case r.CanInt():
+		return r.Int()
+	case r.CanUint() && r.Uint() <= math.MaxInt64:
+		return int64(r.Uint())
+	case r.CanFloat():
+		f, _ := strconv.ParseFloat(strconv.FormatFloat(r.Float(), 'g', -1, r.Type().Bits()), 64)
+		return f // 0.1 rather than 0.10000000149011612
+	}
+	return vm.ToString(v)
 }
