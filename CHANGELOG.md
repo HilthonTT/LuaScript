@@ -57,10 +57,10 @@ bytecode format is unchanged (`SerialVersion` 3).
 
 ### Security
 
-- `http` sent `Authorization` and `Cookie` headers on to other hosts when a
-  request was redirected.
-- Binaries are built with Go 1.27.5, which fixes 15 standard library
-  vulnerabilities reported by `govulncheck` on 1.27.0.
+- `http` sent `Authorization` and `Cookie` on when a redirect led to another port
+  or from HTTPS to HTTP on the same host, and a client sent its default
+  credentials to any full URL, not only to its `base_url`.
+- Builds are pinned to Go 1.27.5.
 - A series color passed to `plot` could inject markup into the SVG.
 - `plugin` no longer falls back to a shared temporary directory.
 
