@@ -80,7 +80,7 @@ updates:
           - "*"
 
   # The VS Code extension / language client under editors/vscode/.
-  - package-ecosystem: npm
+  - package-ecosystem: bun
     directory: "/editors/vscode"
     schedule:
       interval: weekly
