@@ -4,11 +4,10 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 
-	"github.com/hilthontt/luascript/v3/internal/lsp/server"
+	"github.com/hilthontt/luascript/v3/internal/lsp"
 	"github.com/hilthontt/luascript/v3/internal/version"
 )
 
@@ -23,11 +22,11 @@ func runLSP(argv []string) int {
 		return 2
 	}
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	if *logPath != "" {
 		f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
-			logger.Error("open log file", slog.Any("error", err))
+			fmt.Fprintf(os.Stderr, "luascript lsp: %v\n", err)
 		} else {
 			defer func() {
 				if err := f.Close(); err != nil {
@@ -41,8 +40,9 @@ func runLSP(argv []string) int {
 	fmt.Fprintf(os.Stderr, "luascript language server %s: listening on stdio, waiting for client...\n",
 		version.GetVersionString())
 
-	if err := server.Run(context.Background(), logger, os.Stdin, os.Stdout); err != nil && err != io.EOF {
+	if err := lsp.Run(context.Background(), logger, os.Stdin, os.Stdout); err != nil {
 		logger.Error("lsp server exited", slog.Any("error", err))
+		fmt.Fprintf(os.Stderr, "luascript lsp: %v\n", err)
 		return 1
 	}
 	return 0
