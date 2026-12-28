@@ -186,6 +186,8 @@ The runner walks each path (the current directory by default) and runs every fil
 | `-run PATTERN` | Run only tests whose full name contains `PATTERN` as a substring or matches it as a Lua pattern. |
 | `-list` | Print the tests that would run without running them. |
 | `-failfast` | Stop at the first failure. Remaining tests and files are skipped. |
+| `-cover` | Report line coverage. See [Coverage](#coverage). |
+| `-coverprofile FILE` | Write line coverage to `FILE` in LCOV format. Implies `-cover`. |
 | `-no-color` | Disable ANSI colour in the report. Colour is on automatically when stdout is a terminal. |
 
 Without `-v`, you get one line per file plus the details of any failure:
@@ -222,6 +224,32 @@ PASS
 `-list` still executes each file, since that's how tests are declared, but it records every test without running its body. Code at the top level of the file and inside `describe` bodies does run.
 
 The exit status is `0` when everything passed, `1` when any test failed or a file failed to compile or run, and `2` for usage errors or when no `_test.lsc` files were found.
+
+### Coverage
+
+`-cover` reports which lines of your modules the tests ran:
+
+```sh
+luascript test -cover
+```
+
+```text
+ok    shapes_test.lsc                                       2 passed in 1.20ms
+
+coverage
+  shapes.lsc   73.6%  14/19 lines  missed 6-9, 26-28
+  total        73.6%  14/19 lines
+
+1 file, 2 passed in 1.20ms
+PASS
+```
+
+Results from all test files are combined. The report covers files loaded with `require`, `dofile` or `loadfile`. It leaves out the test files themselves and packages in `lua_modules`.
+
+- A module that no test loads isn't listed, so it doesn't lower the total.
+- A line counts as covered when any part of it runs. In `if ready then start() end` on one line, testing `ready` is enough.
+
+`-coverprofile lcov.info` also writes the results in LCOV format, which many editor extensions and CI coverage services can read. `-cover` and `-coverprofile` can't be combined with `-list`.
 
 ### One VM per file
 

@@ -56,6 +56,10 @@ func (v *VM) dispatchToHandler(entryDepth int, r any) bool {
 }
 
 func (v *VM) execLoop(entryDepth int) {
+	if v.coverage != nil {
+		v.execLoopCovered(entryDepth)
+		return
+	}
 	for len(v.frames) >= entryDepth {
 		f := v.frames[len(v.frames)-1]
 		if f.IP >= len(f.Closure.Proto.Instructions) {

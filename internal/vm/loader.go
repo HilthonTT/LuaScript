@@ -113,6 +113,7 @@ func builtinRequire(v *VM, args []Value) []Value {
 		panic(Errorf("error loading module '%s' from file '%s':\n\t%s", name, fpath, cerr.Error()))
 	}
 	main.SetSource(fpath)
+	v.coverage.addFile(fpath, main)
 	cl := &Closure{Proto: main}
 	results := v.CallValue(cl, []Value{name, fpath}, 1)
 	ret := pickRet(results)
@@ -163,7 +164,7 @@ func builtinSearchpath(_ *VM, args []Value) []Value {
 	return []Value{fpath}
 }
 
-func builtinLoadfile(_ *VM, args []Value) []Value {
+func builtinLoadfile(v *VM, args []Value) []Value {
 	if len(args) < 1 {
 		return []Value{nil, "loadfile: filename expected"}
 	}
@@ -180,6 +181,7 @@ func builtinLoadfile(_ *VM, args []Value) []Value {
 		return []Value{nil, cerr.Error()}
 	}
 	main.SetSource(fname)
+	v.coverage.addFile(fname, main)
 	return []Value{&Closure{Proto: main}}
 }
 

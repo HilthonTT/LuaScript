@@ -1,6 +1,7 @@
 package testrunner
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,6 +25,8 @@ type Options struct {
 	FailFast        bool
 	List            bool
 	Color           bool
+	Cover           bool
+	CoverProfile    string
 	Out             io.Writer
 	RegisterNatives func(*vm.VM)
 }
@@ -43,6 +46,7 @@ type Summary struct {
 	Skipped    int
 	FileErrors int
 	Duration   time.Duration
+	Coverage   []FileCoverage
 }
 
 func (s Summary) OK() bool { return s.Failed == 0 && s.FileErrors == 0 }
@@ -55,6 +59,13 @@ func Run(opts Options) (Summary, error) {
 		opts.RegisterNatives = func(*vm.VM) {}
 	}
 
+	if opts.CoverProfile != "" {
+		opts.Cover = true
+	}
+	if opts.Cover && opts.List {
+		return Summary{}, errors.New("coverage needs the tests to run, so it cannot be combined with -list")
+	}
+
 	files, err := Discover(opts.Paths)
 	if err != nil {
 		return Summary{}, err
@@ -63,11 +74,15 @@ func Run(opts Options) (Summary, error) {
 		return Summary{}, fmt.Errorf("no %s files found in %s", Suffix, strings.Join(searchPaths(opts.Paths), ", "))
 	}
 
+	var cov *vm.Coverage
+	if opts.Cover {
+		cov = vm.NewCoverage()
+	}
 	rep := newReporter(opts)
 	start := time.Now()
 	var sum Summary
 	for _, path := range files {
-		fr := runFile(path, opts)
+		fr := runFile(path, opts, cov)
 		sum.Files++
 		for _, res := range fr.Results {
 			switch res.Status {
@@ -88,7 +103,16 @@ func Run(opts Options) (Summary, error) {
 		}
 	}
 	sum.Duration = time.Since(start)
+	if cov != nil {
+		sum.Coverage = collectCoverage(cov)
+		rep.coverage(sum.Coverage)
+	}
 	rep.summary(sum)
+	if opts.CoverProfile != "" {
+		if err := writeCoverProfile(opts.CoverProfile, sum.Coverage); err != nil {
+			return sum, err
+		}
+	}
 	return sum, nil
 }
 
@@ -152,7 +176,7 @@ func skipDir(path, root, name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }
 
-func runFile(path string, opts Options) (fr FileResult) {
+func runFile(path string, opts Options, cov *vm.Coverage) (fr FileResult) {
 	fr = FileResult{Path: path}
 	start := time.Now()
 	defer func() { fr.Duration = time.Since(start) }()
@@ -170,6 +194,7 @@ func runFile(path string, opts Options) (fr FileResult) {
 	main.SetSource(path)
 
 	v := vm.New()
+	v.SetCoverage(cov)
 	if abs, aerr := filepath.Abs(path); aerr == nil {
 		v.AddScriptDir(filepath.Dir(abs))
 	}

@@ -27,6 +27,8 @@ type VM struct {
 	retScratch []Value
 
 	mode parser.Mode
+
+	coverage *Coverage
 }
 
 func New() *VM {

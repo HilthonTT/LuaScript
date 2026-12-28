@@ -6,6 +6,12 @@ All notable changes to LuaScript are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `luascript test -cover` reports line coverage of the modules the tests load,
+  with the missed lines of each file. `-coverprofile file` also writes it in LCOV
+  format.
+
 ## [3.2.0] - 2026-12-27
 
 A correctness and security release. The VM, compiler and formatter follow Lua 5.4

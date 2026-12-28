@@ -869,6 +869,8 @@ deferred to a collection phase.
   luascript test -run "rounds"       filter by name (Lua pattern or substring)
   luascript test -list               name the tests without running them
   luascript test -failfast           stop at the first failure
+  luascript test -cover              report line coverage of loaded modules
+  luascript test -coverprofile FILE  also write it to FILE as LCOV
 
 Each file gets a fresh VM, so one file cannot leak globals into the
 next. Within a file, tests run in declaration order on the one VM

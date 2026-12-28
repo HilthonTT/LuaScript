@@ -24,6 +24,8 @@ Flags:
 	verbose := fs.Bool("v", false, "report every test, not just failures")
 	failfast := fs.Bool("failfast", false, "stop at the first failure")
 	list := fs.Bool("list", false, "list the tests that would run without running them")
+	cover := fs.Bool("cover", false, "report line coverage of the modules the tests load")
+	coverProfile := fs.String("coverprofile", "", "write line coverage to this `file` in LCOV format (implies -cover)")
 	noColor := fs.Bool("no-color", false, "disable ANSI colour in the report")
 	if code, ok := parseFlags(fs, argv); !ok {
 		return code
@@ -35,6 +37,8 @@ Flags:
 		Verbose:         *verbose,
 		FailFast:        *failfast,
 		List:            *list,
+		Cover:           *cover,
+		CoverProfile:    *coverProfile,
 		Out:             os.Stdout,
 		RegisterNatives: registerAllNatives,
 	}
