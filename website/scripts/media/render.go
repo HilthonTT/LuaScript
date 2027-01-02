@@ -1,42 +1,56 @@
 package main
 
 import (
+	_ "embed"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/gif"
 	"os"
 	"strings"
-	"unicode/utf8"
 
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/gofont/gomonobold"
-	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
-// Theme colors: the dark tokens in app/globals.css, with syntax colors from
-// the github-dark-default theme the code blocks use.
+// Colors of VS Code's Dark Modern theme and its default terminal palette.
 var (
-	cBg       = rgb(0x161a22)
-	cChrome   = rgb(0x1f2530)
-	cDivider  = rgb(0x2a313d)
-	cText     = rgb(0xe6eaf1)
-	cDim      = rgb(0x94a0b2)
-	cGutter   = rgb(0x566073)
-	cAccent   = rgb(0x8ba6ff)
-	cKeyword  = rgb(0xff7b72)
-	cCyan     = rgb(0x79c0ff)
-	cGreen    = rgb(0xa5d6ff)
-	cOK       = rgb(0x4cc38a)
-	cRed      = rgb(0xff8a8a)
-	cYellow   = rgb(0xe2a336)
-	cOrange   = rgb(0xffb77c)
-	cBlue     = rgb(0xd2a8ff)
-	cType     = rgb(0xffa657)
-	cActive   = rgb(0x1f2530)
-	cCursor   = rgb(0xb9c8ff)
+	cBg          = rgb(0x1f1f1f)
+	cSide        = rgb(0x181818)
+	cBorder      = rgb(0x2b2b2b)
+	cField       = rgb(0x222222)
+	cFieldBorder = rgb(0x3c3c3c)
+	cSelected    = rgb(0x37373d)
+	cLineBorder  = rgb(0x2f2f2f)
+	cText        = rgb(0xcccccc)
+	cBright      = rgb(0xffffff)
+	cDim         = rgb(0x9d9d9d)
+	cFaint       = rgb(0x868686)
+	cGutter      = rgb(0x6e7681)
+	cAccent      = rgb(0x0078d4)
+	cBadge       = rgb(0x616161)
+	cCursor      = rgb(0xaeafad)
+	cFileIcon    = rgb(0x519aba)
+
+	cKeyword  = rgb(0xc586c0)
+	cStorage  = rgb(0x569cd6)
+	cType     = rgb(0x4ec9b0)
+	cFunc     = rgb(0xdcdcaa)
+	cVar      = rgb(0x9cdcfe)
+	cString   = rgb(0xce9178)
+	cNumber   = rgb(0xb5cea8)
+	cComment  = rgb(0x6a9955)
+	cBracket1 = rgb(0xffd700)
+	cBracket2 = rgb(0xda70d6)
+	cBracket3 = rgb(0x179fff)
+
+	cRed     = rgb(0xf14c4c)
+	cOK      = rgb(0x23d18b)
+	cYellow  = rgb(0xe5e510)
+	cBlue    = rgb(0x3b8eea)
+	cMagenta = rgb(0xd670d6)
+	cCyan    = rgb(0x29b8db)
+
 	cDotRed   = rgb(0xff5f57)
 	cDotAmber = rgb(0xfebc2e)
 	cDotGreen = rgb(0x28c840)
@@ -66,40 +80,44 @@ func (l Line) text() string {
 	return b.String()
 }
 
+// scale renders at twice the displayed size, so recordings stay sharp on
+// high-density screens. Every length is in image pixels.
 const (
-	fontSize   = 15
-	lineHeight = 22
-	padX       = 22
-	chromeH    = 38
+	scale      = 2
+	fontSize   = 15 * scale
+	lineHeight = 24 * scale
+	baseline   = 7 * scale
+)
+
+var (
+	//go:embed fonts/IBMPlexMono-Regular.ttf
+	plexRegular []byte
+	//go:embed fonts/IBMPlexMono-SemiBold.ttf
+	plexSemiBold []byte
+	//go:embed fonts/IBMPlexSans-Regular.ttf
+	sansRegular []byte
+	//go:embed fonts/IBMPlexSans-SemiBold.ttf
+	sansSemiBold []byte
+	//go:embed fonts/codicon.ttf
+	codicons []byte
 )
 
 type fonts struct {
-	regular, bold font.Face
-	advance       int
+	regular, bold           font.Face
+	ui11, ui11b, ui12, ui13 font.Face
+	icon14, icon16, icon24  font.Face
+	advance                 int
 }
 
 func loadFonts() *fonts {
-	parse := func(ttf []byte) font.Face {
-		f, err := opentype.Parse(ttf)
-		check(err)
-		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: fontSize, DPI: 72, Hinting: font.HintingFull})
-		check(err)
-		return face
-	}
-	reg := parse(gomono.TTF)
+	reg := face(plexRegular, fontSize)
 	adv, _ := reg.GlyphAdvance('M')
-	return &fonts{regular: reg, bold: parse(gomonobold.TTF), advance: adv.Ceil()}
-}
-
-// Window is a terminal-ish window: a title bar, an optional editor pane on
-// top and a terminal pane below.
-type Window struct {
-	W, H  int
-	Title string
-	f     *fonts
-
-	Editor *Editor
-	Term   *Term
+	return &fonts{
+		regular: reg, bold: face(plexSemiBold, fontSize), advance: adv.Round(),
+		ui11: face(sansRegular, 11*scale), ui11b: face(sansSemiBold, 11*scale),
+		ui12: face(sansRegular, 12*scale), ui13: face(sansRegular, 13*scale),
+		icon14: face(codicons, 14*scale), icon16: face(codicons, 16*scale), icon24: face(codicons, 24*scale),
+	}
 }
 
 // Editor shows a source file with line numbers and a caret.
@@ -148,8 +166,8 @@ func (w *Window) drawText(dst *image.RGBA, x, y int, s Span) int {
 			x += 4 * w.f.advance
 			continue
 		}
-		// Box-drawing and block glyphs are missing from Go Mono, so draw
-		// the few the REPL banner uses as cell-filling rectangles.
+		// Block glyphs leave gaps between rows, so draw the ones in the REPL
+		// banner as cell-filling rectangles.
 		if drawBlock(dst, r, x, y, w.f.advance, s.FG) {
 			x += w.f.advance
 			continue
@@ -161,42 +179,16 @@ func (w *Window) drawText(dst *image.RGBA, x, y int, s Span) int {
 	return x
 }
 
-func drawBlock(dst *image.RGBA, r rune, x, baseline, adv int, c color.RGBA) bool {
-	top := baseline - lineHeight + 6
-	bot := top + lineHeight
-	midX, midY := x+adv/2, top+lineHeight/2
-	fill := func(x0, y0, x1, y1 int) {
-		draw.Draw(dst, image.Rect(x0, y0, x1, y1), image.NewUniform(c), image.Point{}, draw.Src)
-	}
+func drawBlock(dst *image.RGBA, r rune, x, base, adv int, c color.RGBA) bool {
+	top := base - lineHeight + baseline
+	mid, bottom := top+lineHeight/2, top+lineHeight
 	switch r {
 	case '█':
-		fill(x, top, x+adv, bot)
-	case '═':
-		fill(x, midY-3, x+adv, midY-2)
-		fill(x, midY+1, x+adv, midY+2)
-	case '║':
-		fill(midX-3, top, midX-2, bot)
-		fill(midX+1, top, midX+2, bot)
-	case '╗':
-		fill(x, midY-3, midX+2, midY-2)
-		fill(x, midY+1, midX-2, midY+2)
-		fill(midX+1, midY-3, midX+2, bot)
-		fill(midX-3, midY+1, midX-2, bot)
-	case '╔':
-		fill(midX-3, midY-3, x+adv, midY-2)
-		fill(midX+1, midY+1, x+adv, midY+2)
-		fill(midX-3, midY-3, midX-2, bot)
-		fill(midX+1, midY+1, midX+2, bot)
-	case '╝':
-		fill(x, midY+1, midX+2, midY+2)
-		fill(x, midY-3, midX-2, midY-2)
-		fill(midX+1, top, midX+2, midY+2)
-		fill(midX-3, top, midX-2, midY-2)
-	case '╚':
-		fill(midX-3, midY+1, x+adv, midY+2)
-		fill(midX+1, midY-3, x+adv, midY-2)
-		fill(midX-3, top, midX-2, midY+2)
-		fill(midX+1, top, midX+2, midY-2)
+		fillRect(dst, image.Rect(x, top, x+adv, bottom), c)
+	case '▀':
+		fillRect(dst, image.Rect(x, top, x+adv, mid), c)
+	case '▄':
+		fillRect(dst, image.Rect(x, mid, x+adv, bottom), c)
 	default:
 		return false
 	}
@@ -234,111 +226,8 @@ func blend(a, b color.RGBA, t float64) color.RGBA {
 	return color.RGBA{m(a.R, b.R), m(a.G, b.G), m(a.B, b.B), 0xff}
 }
 
-// Render draws the whole window.
-func (w *Window) Render() *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, w.W, w.H))
-	fillRect(img, img.Bounds(), cBg)
-
-	// Title bar.
-	fillRect(img, image.Rect(0, 0, w.W, chromeH), cChrome)
-	fillRect(img, image.Rect(0, chromeH-1, w.W, chromeH), cDivider)
-	for i, c := range []color.RGBA{cDotRed, cDotAmber, cDotGreen} {
-		fillCircle(img, 22+i*20, chromeH/2, 6, c)
-	}
-	tw := utf8.RuneCountInString(w.Title) * w.f.advance
-	w.drawText(img, (w.W-tw)/2, chromeH/2+5, Span{Text: w.Title, FG: cDim})
-
-	y := chromeH
-	if e := w.Editor; e != nil {
-		// Tab strip with the file name.
-		tabH := 32
-		fillRect(img, image.Rect(0, y, w.W, y+tabH), cChrome)
-		tabW := (utf8.RuneCountInString(e.File)+4)*w.f.advance + 8
-		fillRect(img, image.Rect(0, y, tabW, y+tabH), cBg)
-		fillRect(img, image.Rect(0, y, tabW, y+2), cAccent)
-		w.drawText(img, padX, y+tabH/2+5, Span{Text: "●", FG: cAccent})
-		w.drawText(img, padX+2*w.f.advance, y+tabH/2+5, Span{Text: e.File, FG: cText})
-		y += tabH + 10
-
-		first := 0
-		if e.Row >= e.Rows {
-			first = e.Row - e.Rows + 1
-		}
-		gutter := padX + 3*w.f.advance
-		for i := 0; i < e.Rows; i++ {
-			n := first + i
-			base := y + (i+1)*lineHeight - 6
-			if n >= len(e.Lines) {
-				continue
-			}
-			num := itoa(n + 1)
-			numColor := cGutter
-			if e.Caret && n == e.Row {
-				fillRect(img, image.Rect(0, base-lineHeight+6, w.W, base+6), cActive)
-				numColor = cDim
-			}
-			w.drawText(img, padX+(2-len(num))*w.f.advance, base, Span{Text: num, FG: numColor})
-			x := gutter + w.f.advance
-			for _, s := range highlight(e.Lines[n]) {
-				x = w.drawText(img, x, base, s)
-			}
-			if e.Marked == n+1 {
-				w.squiggle(img, gutter+w.f.advance, base+3, utf8.RuneCountInString(e.Lines[n]))
-			}
-			if e.Caret && n == e.Row {
-				cx := gutter + w.f.advance + e.Col*w.f.advance
-				fillRect(img, image.Rect(cx, base-lineHeight+9, cx+2, base+4), cCursor)
-			}
-		}
-		y += e.Rows*lineHeight + 12
-
-		// Terminal header.
-		fillRect(img, image.Rect(0, y, w.W, y+1), cDivider)
-		w.drawText(img, padX, y+22, Span{Text: "TERMINAL", FG: cDim, Bold: true})
-		y += 30
-	}
-
-	if t := w.Term; t != nil {
-		y += 8
-		vis := t.visible()
-		for i, l := range vis {
-			base := y + (i+1)*lineHeight - 6
-			x := padX
-			for _, s := range l {
-				x = w.drawText(img, x, base, s)
-			}
-			if t.Caret && i == len(vis)-1 {
-				fillRect(img, image.Rect(x, base-lineHeight+8, x+w.f.advance, base+5), cCursor)
-			}
-		}
-	}
-	return img
-}
-
-func (w *Window) squiggle(img *image.RGBA, x, y, cols int) {
-	for i := 0; i < cols*w.f.advance; i++ {
-		dy := 0
-		if (i/2)%2 == 1 {
-			dy = 1
-		}
-		img.SetRGBA(x+i, y+dy, cRed)
-	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for n > 0 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-		n /= 10
-	}
-	return string(b)
-}
-
 // Recorder turns a sequence of window states into an animated GIF. Only the
-// changed rectangle of each frame is stored, so typing costs a few bytes.
+// changed pixels of each frame are stored, so typing costs a few bytes.
 type Recorder struct {
 	win    *Window
 	pal    color.Palette
@@ -352,38 +241,35 @@ func NewRecorder(w *Window) *Recorder {
 	return &Recorder{win: w, pal: buildPalette(), cache: map[color.RGBA]uint8{}}
 }
 
-// buildPalette spans every theme color blended onto the two backgrounds, so
-// antialiased glyph edges quantize cleanly without dithering.
+// buildPalette spans the theme colors blended onto the backgrounds they are
+// drawn on, so antialiased edges quantize cleanly without dithering. Entry 0 is
+// the transparent color outside the rounded corners.
 func buildPalette() color.Palette {
-	fgs := []color.RGBA{cText, cDim, cGutter, cAccent, cKeyword, cCyan, cGreen, cOK, cRed,
-		cYellow, cOrange, cBlue, cType, cCursor, cDotRed, cDotAmber, cDotGreen, cDivider}
-	bgs := []color.RGBA{cBg, cChrome, cActive}
+	pal := color.Palette{color.RGBA{}}
 	seen := map[color.RGBA]bool{}
-	var pal color.Palette
-	add := func(c color.RGBA) {
-		if !seen[c] && len(pal) < 256 {
-			seen[c] = true
-			pal = append(pal, c)
-		}
-	}
-	for _, c := range bgs {
-		add(c)
-	}
-	for _, c := range fgs {
-		add(c)
-	}
-	steps := []float64{0.12, 0.25, 0.38, 0.5, 0.62, 0.75, 0.88}
-	for _, bg := range bgs[:2] {
+	add := func(bg color.RGBA, steps int, fgs ...color.RGBA) {
 		for _, fg := range fgs {
-			for _, t := range steps {
-				add(blend(bg, fg, t))
+			for i := range steps + 1 {
+				c := blend(bg, fg, float64(i)/float64(steps))
+				if !seen[c] {
+					seen[c] = true
+					pal = append(pal, c)
+				}
 			}
 		}
 	}
-	for _, fg := range []color.RGBA{cText, cDim, cGutter, cCursor} {
-		for _, t := range []float64{0.25, 0.5, 0.75} {
-			add(blend(cActive, fg, t))
-		}
+	add(cBg, 6, cText, cGutter, cKeyword, cStorage, cType, cFunc, cVar, cString, cNumber, cComment, cBracket1, cBracket2, cBracket3, cRed)
+	add(cBg, 1, cCursor, cBorder, cLineBorder)
+	add(cBg, 4, cDim, cBright, cFileIcon)
+	add(cSide, 6, cText, cDim, cBright, cRed)
+	add(cSide, 5, cOK, cYellow, cBlue, cMagenta, cCyan, cFaint)
+	add(cSide, 4, cDotRed, cDotAmber, cDotGreen)
+	add(cSide, 1, cAccent, cFieldBorder)
+	add(cField, 4, cDim)
+	add(cSelected, 4, cBright, cRed, cFileIcon)
+	add(cBadge, 3, cBright)
+	if len(pal) > 256 {
+		panic("media: the palette has more than 256 colors")
 	}
 	return pal
 }
@@ -391,7 +277,10 @@ func buildPalette() color.Palette {
 func (r *Recorder) quantize(img *image.RGBA) *image.Paletted {
 	p := image.NewPaletted(img.Bounds(), r.pal)
 	for i := 0; i < len(img.Pix); i += 4 {
-		c := color.RGBA{img.Pix[i], img.Pix[i+1], img.Pix[i+2], 0xff}
+		c := color.RGBA{img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]}
+		if c.A == 0 {
+			continue
+		}
 		idx, ok := r.cache[c]
 		if !ok {
 			idx = uint8(r.pal.Index(c))
@@ -412,14 +301,29 @@ func (r *Recorder) Snap(ms int) {
 		r.prev = cur
 		return
 	}
-	box, changed := diffBox(r.prev, cur)
+	prev := r.prev
+	box, changed := diffBox(prev, cur)
 	r.prev = cur
 	if !changed {
 		r.delays[len(r.delays)-1] += delay
 		return
 	}
-	r.frames = append(r.frames, cur.SubImage(box).(*image.Paletted))
+	r.frames = append(r.frames, changes(prev, cur, box))
 	r.delays = append(r.delays, delay)
+}
+
+// changes is the part of cur inside box, transparent where prev already shows
+// the same pixel, which compresses far better than repeating it.
+func changes(prev, cur *image.Paletted, box image.Rectangle) *image.Paletted {
+	out := image.NewPaletted(box, cur.Palette)
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		for x := box.Min.X; x < box.Max.X; x++ {
+			if i := cur.ColorIndexAt(x, y); i != prev.ColorIndexAt(x, y) {
+				out.SetColorIndex(x, y, i)
+			}
+		}
+	}
+	return out
 }
 
 func diffBox(a, b *image.Paletted) (image.Rectangle, bool) {

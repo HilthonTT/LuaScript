@@ -6,6 +6,12 @@ All notable changes to LuaScript are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.3.0] - 2027-01-02
+
+Types now cover recursive data, required modules and assignments to fields, and
+scripts can be stopped or given a time limit. The language server gains
+navigation and rename. The bytecode format is unchanged (`SerialVersion` 3).
+
 ### Added
 
 - `luascript test -cover` reports line coverage of the modules the tests load,
@@ -32,6 +38,7 @@ All notable changes to LuaScript are documented here. The format follows
   error, as it is for a variable: `p.age = "x"` where `age: number`. Assigning
   `nil` to an entry of an array or map still deletes it.
 - Compile errors read `file:line:column: message`, like runtime errors.
+- The REPL opens with a smaller logo.
 
 ### Fixed
 
@@ -395,6 +402,7 @@ Lua 5.4 conformance and standard-library work.
 
 Initial release.
 
+[3.3.0]: https://github.com/HilthonTT/LuaScript/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/HilthonTT/LuaScript/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/HilthonTT/LuaScript/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/HilthonTT/LuaScript/compare/v2.0.0...v3.0.0

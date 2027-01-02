@@ -15,6 +15,11 @@ var keywords = map[string]bool{
 	"impl": true, "interface": true,
 }
 
+var storage = map[string]bool{
+	"local": true, "function": true, "type": true, "struct": true, "enum": true, "impl": true,
+	"interface": true, "and": true, "or": true, "not": true,
+}
+
 var constants = map[string]bool{"nil": true, "true": true, "false": true, "self": true}
 
 var primitives = map[string]bool{
@@ -42,7 +47,7 @@ func highlight(src string) []Span {
 		r := rs[i]
 		switch {
 		case r == '-' && i+1 < len(rs) && rs[i+1] == '-':
-			emit(string(rs[i:]), cDim)
+			emit(string(rs[i:]), cComment)
 			return out
 		case r == '"' || r == '\'':
 			j := i + 1
@@ -53,14 +58,14 @@ func highlight(src string) []Span {
 				j++
 			}
 			j = min(j+1, len(rs))
-			emit(string(rs[i:j]), cGreen)
+			emit(string(rs[i:j]), cString)
 			i, prevSig = j, "str"
 		case r == '`':
 			j := i + 1
 			start := i
 			for j < len(rs) && rs[j] != '`' {
 				if rs[j] == '{' {
-					emit(string(rs[start:j+1]), cGreen)
+					emit(string(rs[start:j+1]), cString)
 					k := j + 1
 					for k < len(rs) && rs[k] != '}' {
 						k++
@@ -72,14 +77,14 @@ func highlight(src string) []Span {
 				j++
 			}
 			j = min(j+1, len(rs))
-			emit(string(rs[start:j]), cGreen)
+			emit(string(rs[start:j]), cString)
 			i, prevSig = j, "str"
 		case unicode.IsDigit(r):
 			j := i
 			for j < len(rs) && (unicode.IsDigit(rs[j]) || rs[j] == '.' || rs[j] == 'x' || unicode.Is(unicode.ASCII_Hex_Digit, rs[j])) {
 				j++
 			}
-			emit(string(rs[i:j]), cCyan)
+			emit(string(rs[i:j]), cNumber)
 			i, prevSig = j, "num"
 		case unicode.IsLetter(r) || r == '_':
 			j := i
@@ -88,20 +93,22 @@ func highlight(src string) []Span {
 			}
 			word := string(rs[i:j])
 			rest := strings.TrimLeft(string(rs[j:]), " ")
-			c := cText
+			c := cVar
 			switch {
+			case storage[word]:
+				c = cStorage
 			case keywords[word]:
 				c = cKeyword
 			case constants[word]:
-				c = cCyan
+				c = cStorage
 			case primitives[word] && (prevSig == ":" || prevSig == "|" || prevSig == "{" || prevSig == "(" || prevSig == ","):
-				c = cCyan
+				c = cType
 			case prevSig == "function" || strings.HasPrefix(rest, "("):
-				c = cBlue
+				c = cFunc
 			case unicode.IsUpper(rs[i]) && prevSig != "" && prevSig != "." && !strings.HasPrefix(rest, "."):
 				c = cType
 			case libraries[word] && strings.HasPrefix(rest, "."):
-				c = cCyan
+				c = cType
 			}
 			emit(word, c)
 			i, prevSig = j, word
@@ -113,11 +120,7 @@ func highlight(src string) []Span {
 			emit(string(rs[i:j]), cText)
 			i = j
 		default:
-			c := cText
-			if strings.ContainsRune("+-*/%^#=<>~|&?", r) || r == '.' && (prevSig == "?" || prevSig == "." || i+1 < len(rs) && rs[i+1] == '.') {
-				c = cKeyword
-			}
-			emit(string(r), c)
+			emit(string(r), cText)
 			i, prevSig = i+1, string(r)
 		}
 	}

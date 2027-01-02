@@ -33,6 +33,7 @@ If compilation fails (a syntax error, a type error or a `<const>` violation), no
 | `-dis` | Disassemble the script to a bytecode listing instead of running it. |
 | `-time` | Run the script, then print `Execution time: ...`. |
 | `-watch` | Run the script, then re-run it every time the file changes. <Kbd>Ctrl+C</Kbd> stops. |
+| `-timeout D` | Stop the script with an error once it has run for `D`, such as `30s` or `2m`. A blocking native call finishes first. |
 | `-gc-percent N` | Set Go's `GOGC` for the run. `0` keeps the default and a negative value disables the GC. |
 | `-mem-limit N` | Set a soft heap memory limit in bytes. `0` means unlimited. |
 | `-bonsai` | Grow an ASCII bonsai tree. See [Bonsai mode](#bonsai-mode). |
@@ -44,7 +45,7 @@ luascript -v
 ```
 
 ```text
-Version: 3.2.0, GitCommit: a769847, BuildTime: 2026-10-11T20:53:58Z
+Version: 3.3.0, GitCommit: a769847, BuildTime: 2026-10-11T20:53:58Z
 ```
 
 Release binaries and `make build` stamp the commit and build time at link time. A plain `go build` inside a git checkout falls back to the commit and commit time Go embeds (with a `-dirty` suffix for uncommitted changes); when neither is available, for example under `go run`, both read `unknown`.
@@ -297,6 +298,7 @@ PASS
 | `-run pattern` | Run only tests whose name matches a Lua pattern or substring. |
 | `-v` | Report every test, not just failures. |
 | `-failfast` | Stop at the first failure. |
+| `-timeout D` | Fail a test that runs longer than `D`, such as `10s`. |
 | `-cover` | Report line coverage of the modules the tests load. |
 | `-coverprofile file` | Also write the coverage to a file in LCOV format. |
 | `-list` | List the tests that would run, without running them. |

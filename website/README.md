@@ -56,8 +56,7 @@ Code fences take a title: ` ```luascript title="hello.lsc" `.
 
 Components use the tokens in `app/globals.css` (`bg-canvas`, `bg-surface`,
 `border-line`, `text-ink`, `text-body`, `text-muted`, `text-accent`) and never
-raw color values, so both themes stay consistent. The same dark palette is
-repeated in `scripts/media/render.go` for the recordings.
+raw color values, so both themes stay consistent.
 
 ## Media
 
@@ -68,6 +67,11 @@ The recordings, the traceback screenshot, the plot SVGs and the logo PNGs
 npm run media                       # or `make media` from the repo root
 go run ./scripts/media -only repl   # one scene: logo, run, types, match, repl, test, traceback, plots
 ```
+
+The recordings are drawn as a VS Code window (`scripts/media/window.go`) in its
+Dark Modern colors (`scripts/media/render.go`). The fonts in
+`scripts/media/fonts/` are IBM Plex (SIL Open Font License) and Microsoft's
+Codicons (CC BY 4.0).
 
 The generator builds the interpreter from the repo, runs every scene's program
 through it, and records the real output, so a recording cannot drift from the

@@ -63,9 +63,9 @@ func renderLogos() {
 	rasterSVG(svg, card, image.Rect(110, 195, 350, 435))
 	title := face(gobold.TTF, 104)
 	sub := face(goregular.TTF, 34)
-	text(card, title, 420, 300, "LuaScript", cText)
-	text(card, sub, 424, 368, "Lua 5.4 with gradual types,", cDim)
-	text(card, sub, 424, 414, "compiled to bytecode for a VM in Go.", cDim)
+	text(card, title, 420, 300, "LuaScript", rgb(0xe6eaf1))
+	text(card, sub, 424, 368, "Lua 5.4 with gradual types,", rgb(0x94a0b2))
+	text(card, sub, 424, 414, "compiled to bytecode for a VM in Go.", rgb(0x94a0b2))
 	savePNG(card, filepath.Join(outDir, "og.png"))
 }
 

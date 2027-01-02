@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
-	"image/color"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,7 +131,7 @@ func sceneDir(name string) string {
 
 // ---- shared choreography ------------------------------------------------
 
-func prompt() Line { return Line{{Text: "~/demo ", FG: cDim}, {Text: "$ ", FG: cAccent, Bold: true}} }
+func prompt() Line { return Line{{Text: "~/demo", FG: cBlue, Bold: true}, {Text: " $ ", FG: cText}} }
 
 // typeCommand types cmd at a shell prompt, one character per frame.
 func typeCommand(rec *Recorder, t *Term, cmd string) {
@@ -172,7 +171,7 @@ func ansiLines(out string, base Span) []Line {
 				case "1":
 					cur.Bold = true
 				case "2":
-					cur.FG = cDim
+					cur.FG = cFaint
 				case "31", "91":
 					cur.FG = cRed
 				case "32", "92":
@@ -182,7 +181,7 @@ func ansiLines(out string, base Span) []Line {
 				case "34", "94":
 					cur.FG = cBlue
 				case "35", "95":
-					cur.FG = cAccent
+					cur.FG = cMagenta
 				case "36", "96":
 					cur.FG = cCyan
 				}
@@ -198,21 +197,14 @@ func ansiLines(out string, base Span) []Line {
 }
 
 // printOutput reveals output a line at a time, the way a fast program does.
-func printOutput(rec *Recorder, t *Term, out string, colorize func(string) color.RGBA) {
+func printOutput(rec *Recorder, t *Term, out string) {
 	for _, l := range ansiLines(out, Span{FG: cText}) {
-		if colorize != nil && len(l) == 1 {
-			l[0].FG = colorize(l[0].Text)
+		if rest, ok := strings.CutPrefix(l.text(), "luascript: "); ok {
+			l = Line{{Text: "luascript: ", FG: cRed, Bold: true}, {Text: rest, FG: cText}}
 		}
 		t.Print(l)
 		rec.Snap(60)
 	}
-}
-
-func errorColor(s string) color.RGBA {
-	if strings.HasPrefix(s, "luascript:") || strings.HasPrefix(s, "type-error") {
-		return cRed
-	}
-	return cText
 }
 
 // typeCode types source into the editor, a few characters per frame, with
@@ -234,12 +226,8 @@ func typeCode(rec *Recorder, e *Editor, src string, perFrame int) {
 	}
 }
 
-func newEditorWindow(f *fonts, title, file string, editorRows, termRows int) (*Window, *Recorder) {
-	h := chromeH + 32 + 10 + editorRows*lineHeight + 12 + 30 + 8 + termRows*lineHeight + 14
-	w := &Window{W: 980, H: h, Title: title, f: f,
-		Editor: &Editor{File: file, Rows: editorRows},
-		Term:   &Term{Rows: termRows},
-	}
+func newEditorWindow(f *fonts, file string, editorRows, termRows int) (*Window, *Recorder) {
+	w := editorWindow(f, file, editorRows, termRows)
 	return w, NewRecorder(w)
 }
 
@@ -267,13 +255,13 @@ end
 	writeFile(dir, "planets.lsc", src)
 	out := luascript(dir, "planets.lsc")
 
-	w, rec := newEditorWindow(f, "planets.lsc", "planets.lsc", 16, 6)
+	w, rec := newEditorWindow(f, "planets.lsc", 16, 5)
 	rec.Snap(400)
 	typeCode(rec, w.Editor, src, 3)
 	rec.Snap(700)
 	w.Editor.Caret = false
 	typeCommand(rec, w.Term, "luascript planets.lsc")
-	printOutput(rec, w.Term, out, nil)
+	printOutput(rec, w.Term, out)
 	w.Term.Print(prompt())
 	w.Term.Caret = true
 	rec.Snap(4000)
@@ -296,13 +284,13 @@ print(area(3, "4"))
 	writeFile(dir, "area.lsc", fixed)
 	good := luascript(dir, "area.lsc")
 
-	w, rec := newEditorWindow(f, "area.lsc", "area.lsc", 8, 7)
+	w, rec := newEditorWindow(f, "area.lsc", 7, 6)
 	rec.Snap(400)
 	typeCode(rec, w.Editor, src, 3)
 	rec.Snap(600)
 	w.Editor.Caret = false
 	typeCommand(rec, w.Term, "luascript area.lsc")
-	printOutput(rec, w.Term, bad, errorColor)
+	printOutput(rec, w.Term, bad)
 	w.Editor.Marked = 7
 	rec.Snap(2600)
 
@@ -330,7 +318,7 @@ print(area(3, "4"))
 	e.Caret = false
 	w.Term.Print(Line{})
 	typeCommand(rec, w.Term, "luascript area.lsc")
-	printOutput(rec, w.Term, good, nil)
+	printOutput(rec, w.Term, good)
 	w.Term.Print(prompt())
 	w.Term.Caret = true
 	rec.Snap(3500)
@@ -362,13 +350,13 @@ print(area(Shape.Circle(2)), area(Shape.Rect(3, 4)))
 	writeFile(dir, "shapes.lsc", head+unitArm+tail)
 	good := luascript(dir, "shapes.lsc")
 
-	w, rec := newEditorWindow(f, "shapes.lsc", "shapes.lsc", 15, 6)
+	w, rec := newEditorWindow(f, "shapes.lsc", 16, 6)
 	rec.Snap(400)
 	typeCode(rec, w.Editor, head+tail, 3)
 	rec.Snap(600)
 	w.Editor.Caret = false
 	typeCommand(rec, w.Term, "luascript shapes.lsc")
-	printOutput(rec, w.Term, bad, errorColor)
+	printOutput(rec, w.Term, bad)
 	w.Editor.Marked = 8
 	rec.Snap(2600)
 
@@ -390,12 +378,14 @@ print(area(Shape.Circle(2)), area(Shape.Rect(3, 4)))
 	e.Caret = false
 	w.Term.Print(Line{})
 	typeCommand(rec, w.Term, "luascript shapes.lsc")
-	printOutput(rec, w.Term, good, nil)
+	printOutput(rec, w.Term, good)
 	w.Term.Print(prompt())
 	w.Term.Caret = true
 	rec.Snap(3500)
 	rec.Save(media("match.gif"))
 }
+
+var position = regexp.MustCompile(`^luascript: .*?:(\d+): (.*)$`)
 
 // sceneREPL replays a REPL session. Readline needs a real console, so each
 // value is computed by running the same code through the interpreter and is
@@ -409,8 +399,8 @@ func sceneREPL(f *fonts) {
 		{`local langs = { "lua", "luau", "luascript" }`, false},
 		{`#langs`, true},
 		{"`hello from {langs[#langs]}`", true},
-		{`local function fib(n: number): number return if n < 2 then n else fib(n - 1) + fib(n - 2) end`, false},
-		{`fib(25)`, true},
+		{`local function fact(n: number): number return if n < 2 then 1 else n * fact(n - 1) end`, false},
+		{`fact(20)`, true},
 		{`math.sqrt(true)`, true},
 	}
 	dir := sceneDir("repl")
@@ -428,7 +418,7 @@ func sceneREPL(f *fonts) {
 		if out := luascript(dir, "probe.lsc"); strings.HasPrefix(out, "luascript: ") {
 			writeFile(dir, "probe.lsc", "return "+s.input+"\n")
 			out = luascript(dir, "probe.lsc")
-			results[i] = "!" + strings.TrimPrefix(strings.TrimSpace(out), "luascript: ")
+			results[i] = "!" + position.ReplaceAllString(strings.TrimSpace(out), "$2 at line $1")
 			continue
 		}
 		writeFile(dir, "probe.lsc", prog.String()+"print(tostring("+s.input+"))\n")
@@ -436,8 +426,7 @@ func sceneREPL(f *fonts) {
 	}
 
 	banner := luascriptBanner()
-	w := &Window{W: 980, H: chromeH + 8 + 20*lineHeight + 14, Title: "luascript", f: f,
-		Term: &Term{Rows: 20}}
+	w := termWindow(f, "luascript", 18)
 	rec := NewRecorder(w)
 	t := w.Term
 	typeCommand(rec, t, "luascript")
@@ -445,7 +434,7 @@ func sceneREPL(f *fonts) {
 		t.Print(l)
 	}
 	rec.Snap(900)
-	replPrompt := func() Line { return Line{{Text: "luascript » ", FG: cAccent}} }
+	replPrompt := func() Line { return Line{{Text: "luascript » ", FG: cMagenta}} }
 	for i, s := range steps {
 		t.Print(replPrompt())
 		t.Caret = true
@@ -473,33 +462,20 @@ func sceneREPL(f *fonts) {
 	rec.Save(media("repl.gif"))
 }
 
-// luascriptBanner reproduces the REPL's start screen from its source.
+// luascriptBanner captures the REPL's start screen from a session without input.
 func luascriptBanner() []Line {
-	b, err := os.ReadFile(filepath.Join(repoDir, "internal", "repl", "constants.go"))
-	check(err)
-	s := string(b)
-	start := strings.Index(s, "const Logo = `") + len("const Logo = `")
-	logo := s[start : start+strings.Index(s[start:], "`")]
-	var lines []Line
-	for _, l := range strings.Split(strings.Trim(logo, "\n"), "\n") {
-		lines = append(lines, plain(l, cAccent))
+	const last = "Ctrl+D exits"
+	out := luascript(workDir)
+	end := strings.Index(out, last)
+	if end < 0 {
+		check(fmt.Errorf("the REPL printed no banner:\n%s", out))
 	}
-	v := strings.TrimSpace(luascript(workDir, "-v"))
-	if m := regexp.MustCompile(`Version: ([^,]+)`).FindStringSubmatch(v); m != nil {
-		v = m[1]
-	}
-	lines = append(lines,
-		Line{{Text: "  luascript REPL " + v, FG: cText, Bold: true}, {Text: " — a Lua-flavored language on a stack VM", FG: cText}},
-		plain("  Type 'help' for commands · Ctrl+C cancels input · Ctrl+D exits", cDim),
-		Line{},
-	)
-	return lines
+	return append(ansiLines(out[:end+len(last)], Span{FG: cText}), Line{})
 }
 
 func sceneTest(f *fonts) {
 	out := luascript(repoDir, "test", "-v", "examples/tests")
-	w := &Window{W: 980, H: chromeH + 8 + 32*lineHeight + 14, Title: "luascript test", f: f,
-		Term: &Term{Rows: 32}}
+	w := termWindow(f, "bash", 32)
 	rec := NewRecorder(w)
 	typeCommand(rec, w.Term, "luascript test -v examples/tests")
 	for _, l := range ansiLines(out, Span{FG: cText}) {
@@ -515,7 +491,7 @@ func sceneTest(f *fonts) {
 		case trim == "PASS":
 			l = Line{{Text: "PASS", FG: cOK, Bold: true}}
 		case strings.HasSuffix(trim, ".lsc"):
-			l = Line{{Text: txt, FG: cAccent, Bold: true}}
+			l = Line{{Text: txt, FG: cBlue, Bold: true}}
 		case strings.Contains(trim, "passed"):
 			l = Line{{Text: txt, FG: cDim}}
 		}
@@ -552,8 +528,7 @@ local id = Parser.record(rows)
 print(id)
 `)
 	out := luascript(dir, "app.lsc")
-	w := &Window{W: 980, H: chromeH + 8 + 9*lineHeight + 14, Title: "luascript app.lsc", f: f,
-		Term: &Term{Rows: 9}}
+	w := termWindow(f, "bash", 8)
 	rec := NewRecorder(w)
 	w.Term.Print(append(prompt(), Span{Text: "luascript app.lsc", FG: cText}))
 	for _, l := range ansiLines(out, Span{FG: cText}) {
