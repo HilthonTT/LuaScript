@@ -1,5 +1,12 @@
 package vm
 
+import (
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+)
+
 type Thread struct {
 	Stack     []Value
 	Frames    []*CallFrame
@@ -7,7 +14,9 @@ type Thread struct {
 	CallMarks []int
 }
 
-type Coroutine struct {
+type Coroutine struct{ *coroutineState }
+
+type coroutineState struct {
 	fn       Value
 	thread   *Thread
 	resumeCh chan []Value
@@ -29,6 +38,50 @@ type Coroutine struct {
 	// owed after it died. It can no longer be resumed into, so a
 	// yield there must fail instead of parking the goroutine.
 	unwinding bool
+
+	abandoned bool
+}
+
+type abandonedCoroutines struct {
+	any  atomic.Bool
+	mu   sync.Mutex
+	list []*coroutineState
+}
+
+func (a *abandonedCoroutines) add(co *coroutineState) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.list = append(a.list, co)
+	a.any.Store(true)
+}
+
+func (a *abandonedCoroutines) take() []*coroutineState {
+	if !a.any.Load() {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	list := a.list
+	a.list = nil
+	a.any.Store(false)
+	return list
+}
+
+func (v *VM) startCoroutine(co *Coroutine) {
+	co.started = true
+	runtime.AddCleanup(co, v.abandoned.add, co.coroutineState)
+	go co.coroutineState.goroutineBody(v)
+}
+
+func (v *VM) reapCoroutines() {
+	for _, co := range v.abandoned.take() {
+		if co.status != "suspended" {
+			continue
+		}
+		co.abandoned = true
+		v.switchTo(&Coroutine{co}, []Value{closeSignal{}})
+		co.status = "dead"
+	}
 }
 
 type yieldMsg struct {
@@ -50,22 +103,26 @@ func isCloseSignal(r any) bool {
 const maxCoroutineNesting = 200
 
 func newCoroutine(fn Value) *Coroutine {
-	return &Coroutine{
+	return &Coroutine{&coroutineState{
 		fn:       fn,
 		thread:   &Thread{},
 		resumeCh: make(chan []Value),
 		yieldCh:  make(chan yieldMsg),
 		status:   "suspended",
-	}
+	}}
 }
 
-func (co *Coroutine) goroutineBody(v *VM) {
+func (co *coroutineState) goroutineBody(v *VM) {
 	defer func() {
 		if r := recover(); r != nil {
 			// The suspended frames still owe their `<close>` variables and
 			// deferred calls. coroutine.close abandons them without an error
 			// of its own, so only a cleanup that raises makes it fail.
 			co.unwinding = true
+			if co.abandoned {
+				co.yieldCh <- yieldMsg{done: true}
+				return
+			}
 			var errVal Value
 			closing := isCloseSignal(r)
 			if !closing {
@@ -114,8 +171,7 @@ func (v *VM) switchTo(co *Coroutine, values []Value) yieldMsg {
 	}
 
 	if !co.started {
-		co.started = true
-		go co.goroutineBody(v)
+		v.startCoroutine(co)
 	}
 	co.resumeCh <- values
 	msg := <-co.yieldCh
@@ -159,7 +215,7 @@ func functionArg(name string, n int, args []Value) Value {
 // thread, so coroutine.running() from top-level code has something to return.
 func (v *VM) mainCoroutine() *Coroutine {
 	if v.mainCo == nil {
-		v.mainCo = &Coroutine{isMain: true, status: "running", started: true}
+		v.mainCo = &Coroutine{&coroutineState{isMain: true, status: "running", started: true}}
 	}
 	return v.mainCo
 }
@@ -177,6 +233,7 @@ func (v *VM) coroutineStatus(co *Coroutine) string {
 }
 
 func builtinCoroutineCreate(v *VM, args []Value) []Value {
+	v.reapCoroutines()
 	fn := functionArg("create", 1, args)
 	return []Value{newCoroutine(fn)}
 }
@@ -198,7 +255,7 @@ func builtinCoroutineResume(v *VM, args []Value) []Value {
 	v.coDepth++
 	defer func() { v.coDepth-- }()
 
-	msg := v.switchTo(co, args[1:])
+	msg := v.switchTo(co, slices.Clone(args[1:]))
 	if msg.done {
 		co.status = "dead"
 	} else {
@@ -217,7 +274,7 @@ func builtinCoroutineYield(v *VM, args []Value) []Value {
 	if v.currentCo == nil {
 		panic(LuaError("attempt to yield from outside a coroutine"))
 	}
-	co := v.currentCo
+	co := v.currentCo.coroutineState
 	if co.unwinding {
 		panic(LuaError("attempt to yield across a C-call boundary"))
 	}
@@ -235,6 +292,7 @@ func builtinCoroutineStatus(v *VM, args []Value) []Value {
 }
 
 func builtinCoroutineWrap(v *VM, args []Value) []Value {
+	v.reapCoroutines()
 	fn := functionArg("wrap", 1, args)
 	co := newCoroutine(fn)
 	wrapper := &GoFunc{

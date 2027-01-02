@@ -32,6 +32,8 @@ type VM struct {
 	coverage *Coverage
 
 	modules *compiler.Modules
+
+	abandoned *abandonedCoroutines
 }
 
 func New() *VM {
@@ -40,6 +42,7 @@ func New() *VM {
 		Globals:    NewTable(0, 32),
 		mainThread: &Thread{},
 		mode:       parser.NormalMode,
+		abandoned:  &abandonedCoroutines{},
 	}
 	registerStdlib(v)
 	registerCoroutineLibrary(v)
