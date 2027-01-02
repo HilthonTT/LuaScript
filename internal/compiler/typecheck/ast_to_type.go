@@ -84,7 +84,7 @@ func (c *checker) resolveAST(n ast.TypeNode) *Type {
 				Value: c.resolveAST(t.Indexer.Value),
 			}
 		}
-		return NewTable(fields, idx)
+		return newDeclaredTable(fields, idx)
 	}
 	return anyT
 }

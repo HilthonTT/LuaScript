@@ -43,3 +43,30 @@ func TestCompileFileSeesModulesAndCacheFollowsThem(t *testing.T) {
 		t.Errorf("a preloaded module was typed from the file it hides: %v", err)
 	}
 }
+
+func TestOnlyDeclaredModuleFieldsLimitAssignments(t *testing.T) {
+	t.Setenv("LUASCRIPT_NOCACHE", "1")
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"inferred": "local M = { level = 1, name = \"a\" }\nfunction M.run(a) return a end\nreturn M\n",
+		"declared": "type Config = { level: number }\nlocal M: Config = { level = 1 }\nreturn M\n",
+		"nested":   "type Config = { level: number }\nlocal cfg: Config = { level = 1 }\nreturn { cfg = cfg }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name+".lsc"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for src, ok := range map[string]bool{
+		`local m = require("inferred") m.level = "high" m.name = nil m.level = {} m.run = nil`: true,
+		`local m = require("declared") m.level = 2`:                                            true,
+		`local m = require("declared") m.level = "high"`:                                       false,
+		`local m = require("nested") m.cfg = nil`:                                              true,
+		`local m = require("nested") m.cfg.level = "high"`:                                     false,
+	} {
+		v := New()
+		v.AddScriptDir(dir)
+		if _, err := v.CompileFile("main.lsc", src); (err == nil) != ok {
+			t.Errorf("%s: err = %v, want success %v", src, err, ok)
+		}
+	}
+}

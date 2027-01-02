@@ -98,7 +98,7 @@ func (c *checker) structType(s *ast.StructStatement) *Type {
 	for i, f := range s.Fields {
 		fields[i] = TableField{Key: f.Name, Type: c.resolveAST(f.Type)}
 	}
-	t := NewTable(fields, nil)
+	t := newDeclaredTable(fields, nil)
 	t.AliasName = s.Name.Name
 	return t
 }

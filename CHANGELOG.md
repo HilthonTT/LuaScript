@@ -28,6 +28,9 @@ All notable changes to LuaScript are documented here. The format follows
 
 - Scripts that pass wrong types to an annotated function of a required module no
   longer compile.
+- Assigning a value of the wrong type to a declared field or entry is a type
+  error, as it is for a variable: `p.age = "x"` where `age: number`. Assigning
+  `nil` to an entry of an array or map still deletes it.
 - Compile errors read `file:line:column: message`, like runtime errors.
 
 ### Fixed

@@ -301,35 +301,37 @@ func contextualParam(fn *FunctionShape, i int) *Type {
 	return nil
 }
 
-// assignTargetType is the declared type of an assignment target, or nil
-// when it has none worth checking a table literal against. It reports
-// nothing: walkAssignStatement does its own diagnostics.
-func (c *checker) assignTargetType(t ast.Expression) *Type {
-	switch tgt := t.(type) {
+// assignTargetType is the known type of an assignment target, if any, and
+// whether the program declares it. Types of library members, and those inferred
+// for a module's, do not limit what may be assigned. It reports nothing:
+// walkAssignStatement does its own diagnostics.
+func (c *checker) assignTargetType(target ast.Expression) (t *Type, declared bool) {
+	switch tgt := target.(type) {
 	case *ast.Identifier:
 		if declared, ok := c.env.lookupDeclared(tgt.Name); ok {
-			return declared
+			return declared, true
 		}
 	case *ast.IndexExpression:
-		name, ok := staticIndexName(tgt)
-		if !ok {
-			return nil
-		}
+		name, static := staticIndexName(tgt)
 		prev := c.silent
 		c.silent = true
 		base := boundOf(c.typeOfExpression(tgt.Object))
+		key := stringT
+		if !static {
+			key = c.typeOfExpression(tgt.Index)
+		}
 		c.silent = prev
 		if base == nil || base.Kind != KindTable || base.Table == nil {
-			return nil
+			return nil, false
 		}
 		for _, f := range base.Table.Fields {
-			if f.Key == name {
-				return f.Type
+			if static && f.Key == name {
+				return f.Type, base.Table.declared && !base.Table.methods[name]
 			}
 		}
-		if idx := base.Table.Indexer; idx != nil && assignable(stringT, idx.Key) {
-			return idx.Value
+		if idx := base.Table.Indexer; idx != nil && assignable(key, idx.Key) {
+			return Optional(idx.Value), base.Table.declared
 		}
 	}
-	return nil
+	return nil, false
 }

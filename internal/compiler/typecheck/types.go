@@ -68,7 +68,8 @@ type TableShape struct {
 	Fields  []TableField
 	Indexer *Indexer
 
-	methods map[string]bool
+	methods  map[string]bool
+	declared bool
 }
 
 type TableField struct {
@@ -172,7 +173,7 @@ func Intersect(members ...*Type) *Type {
 	if len(fields) == 0 && indexer == nil {
 		return anyT
 	}
-	return NewTable(fields, indexer)
+	return newDeclaredTable(fields, indexer)
 }
 
 func (r *relation) same(a, b *Type) bool {
@@ -443,6 +444,12 @@ func NewTable(fields []TableField, indexer *Indexer) *Type {
 		Kind:  KindTable,
 		Table: &TableShape{Fields: fields, Indexer: indexer},
 	}
+}
+
+func newDeclaredTable(fields []TableField, indexer *Indexer) *Type {
+	t := NewTable(fields, indexer)
+	t.Table.declared = true
+	return t
 }
 
 func NewStringLiteral(v, raw string) *Type {

@@ -150,7 +150,9 @@ func (c *checker) walkLocalDestructure(s *ast.LocalDestructureStatement) {
 func (c *checker) destructuredFieldType(s *ast.LocalDestructureStatement, source *Type, b ast.DestructureBind) *Type {
 	if b.Rest {
 		if s.IsArray && source.Kind == KindTable && source.Table != nil && source.Table.Indexer != nil {
-			return NewTable(nil, source.Table.Indexer)
+			rest := NewTable(nil, source.Table.Indexer)
+			rest.Table.declared = source.Table.declared
+			return rest
 		}
 		return anyT
 	}
@@ -214,11 +216,15 @@ func (c *checker) walkFunctionDeclaration(s *ast.FunctionDeclaration) {
 }
 
 func (c *checker) walkAssignStatement(s *ast.AssignStatement) {
-	expected := make([]*Type, len(s.Targets))
+	known := make([]*Type, len(s.Targets))
+	enforced := make([]*Type, len(s.Targets))
 	for i, t := range s.Targets {
-		expected[i] = c.assignTargetType(t)
+		var declared bool
+		if known[i], declared = c.assignTargetType(t); declared {
+			enforced[i] = known[i]
+		}
 	}
-	rhs := c.expandRHSExpecting(s.Values, len(s.Targets), expected)
+	rhs := c.expandRHSExpecting(s.Values, len(s.Targets), enforced)
 	for i, t := range s.Targets {
 		switch tgt := t.(type) {
 		case *ast.Identifier:
@@ -238,11 +244,15 @@ func (c *checker) walkAssignStatement(s *ast.AssignStatement) {
 				c.errf(s.Line(), "index-non-table",
 					"cannot index a value of type %q", base.String())
 			}
+			if !assignable(rhs[i], enforced[i]) {
+				name, _ := staticIndexName(tgt)
+				c.errAssignAt(s.Line(), rhs[i], enforced[i], name)
+			}
 			var value ast.Expression
 			if i < len(s.Values) {
 				value = s.Values[i]
 			}
-			c.fieldAssigned(tgt, value, rhs[i], expected[i])
+			c.fieldAssigned(tgt, value, rhs[i], known[i])
 		}
 	}
 }

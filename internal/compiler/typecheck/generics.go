@@ -284,6 +284,7 @@ func (s substitution) apply(t *Type) *Type {
 		return out
 	}
 	out := NewTable(make([]TableField, len(t.Table.Fields)), nil)
+	out.Table.declared = t.Table.declared
 	s.done[t] = out
 	for i, f := range t.Table.Fields {
 		out.Table.Fields[i] = TableField{Key: f.Key, Type: s.apply(f.Type)}
