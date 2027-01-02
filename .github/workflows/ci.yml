@@ -39,11 +39,30 @@ jobs:
       - name: Test
         run: go test ./...
 
-      - name: Smoke-test examples
+      # 15 needs the network, 16 serves until stopped, 23 reads stdin and 31
+      # opens a window. 56 contains a test that fails on purpose.
+      - name: Run examples
         shell: bash
         run: |
-          go run ./cmd/luascript examples/01_basics.lsc
-          go run ./cmd/luascript examples/02_functions.lsc
+          go build -o luascript-ci.exe ./cmd/luascript
+          failed=0
+          for f in examples/*.lsc; do
+            case "$f" in */15_*|*/16_*|*/23_*|*/31_*) continue ;; esac
+            want=0
+            case "$f" in */56_*) want=1 ;; esac
+            code=0
+            LUASCRIPT_LIB=./examples/stdlib ./luascript-ci.exe -timeout 2m "$f" > out.txt 2>&1 < /dev/null || code=$?
+            if [ "$code" -ne "$want" ]; then
+              echo "::error file=$f::exit code $code, want $want"
+              tail -n 20 out.txt
+              failed=1
+            fi
+          done
+          exit $failed
+
+      - name: LuaScript tests
+        shell: bash
+        run: ./luascript-ci.exe test -timeout 30s examples/tests
 
   gofmt:
     name: gofmt

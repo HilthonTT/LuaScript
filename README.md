@@ -111,9 +111,9 @@ Oslo    709000
 | Command | What it does |
 | --- | --- |
 | `luascript` | Start the REPL |
-| `luascript app.lsc` | Run a script; add `-watch` to re-run it on every save |
+| `luascript app.lsc` | Run a script; add `-watch` to re-run it on every save, or `-timeout 30s` to limit it |
 | `luascript build -o app app.lsc` | Bundle a script and the interpreter into one executable |
-| `luascript test` | Run every `*_test.lsc` file |
+| `luascript test` | Run every `*_test.lsc` file; `-timeout 10s` limits each test |
 | `luascript fmt -w app.lsc` | Format a file in place |
 | `luascript analyze app.lsc` | Report likely problems and overly complex functions |
 | `luascript profile app.lsc` | Record a CPU or heap profile |

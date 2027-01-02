@@ -11,6 +11,30 @@ All notable changes to LuaScript are documented here. The format follows
 - `luascript test -cover` reports line coverage of the modules the tests load,
   with the missed lines of each file. `-coverprofile file` also writes it in LCOV
   format.
+- Types may refer to themselves and to each other:
+  `type Node = { value: number, next: Node? }`.
+- Checks on fields narrow: after `if p.name ~= nil`, `p.name` is not optional.
+- `require` of your own module has the type of what the module returns, so
+  misusing an annotated function of it is a type error.
+- `luascript -timeout 30s script.lsc` stops a script that runs too long, and
+  `luascript test -timeout 10s` fails a test that does. Hosts can use
+  `VM.Interrupt` and `VM.RunContext`.
+- Ctrl+C in the REPL stops the running chunk and keeps the session.
+- **Language server:** go to definition (also into required modules), find
+  references, rename and signature help. Every syntax error is reported, not
+  only the first.
+
+### Behavior changes
+
+- Scripts that pass wrong types to an annotated function of a required module no
+  longer compile.
+- Compile errors read `file:line:column: message`, like runtime errors.
+
+### Fixed
+
+- A coroutine that a script drops while it is suspended no longer stays in
+  memory until the process ends. As in Lua, its pending `defer` calls and
+  `<close>` handlers do not run.
 
 ## [3.2.0] - 2026-12-27
 
