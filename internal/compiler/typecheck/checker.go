@@ -5,11 +5,16 @@ import (
 )
 
 type Options struct {
-	Strict bool
-	REPL   bool
+	Strict  bool
+	REPL    bool
+	Require func(name string) *Type
 }
 
 func Check(prog *ast.Program, opts Options) []TypeError {
+	return check(prog, opts).errors
+}
+
+func check(prog *ast.Program, opts Options) *checker {
 	c := &checker{
 		env:          newEnv(),
 		opts:         opts,
@@ -20,13 +25,13 @@ func Check(prog *ast.Program, opts Options) []TypeError {
 	}
 	c.installGlobals()
 	if prog == nil || prog.Block == nil {
-		return nil
+		return c
 	}
 	c.preResolveAliases(prog.Block.Statements)
 	c.scanMutations(prog.Block)
 	c.walkBlock(prog.Block)
 	sortByLine(c.errors)
-	return c.errors
+	return c
 }
 
 type checker struct {

@@ -29,7 +29,7 @@ func TestCachedChunkRunsIdentically(t *testing.T) {
 
 	runChunk := func() Value {
 		t.Helper()
-		main, err := bccache.CompileCached(src)
+		main, err := bccache.CompileCached(src, nil)
 		if err != nil {
 			t.Fatalf("compile: %v", err)
 		}

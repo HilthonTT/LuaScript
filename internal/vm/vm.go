@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"github.com/hilthontt/luascript/v3/internal/compiler"
 	"github.com/hilthontt/luascript/v3/internal/compiler/bytecode"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 )
@@ -29,6 +30,8 @@ type VM struct {
 	mode parser.Mode
 
 	coverage *Coverage
+
+	modules *compiler.Modules
 }
 
 func New() *VM {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler"
 	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
@@ -140,7 +141,7 @@ func runBuild(argv []string) int {
 		return fail("build:", fmt.Errorf("the output %s is the script itself", *out))
 	}
 
-	if _, err := compiler.CompileToInstructions(string(src), parser.NormalMode); err != nil {
+	if _, _, err := compiler.CompileFile(string(src), compiler.FileModules(filepath.Dir(scriptPath))); err != nil {
 		return fail("build:", diag.InFile(err, scriptPath))
 	}
 

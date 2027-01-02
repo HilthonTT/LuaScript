@@ -13,21 +13,10 @@ import (
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 )
 
-const baseSearchPath = "./?.lsc;./?.lua;./?/init.lsc;./?/init.lua;./src/?.lsc;./src/?.lua;./src/?/init.lsc;./src/?/init.lua;./lua_modules/?.lsc;./lua_modules/?.lua;./lua_modules/?/init.lsc;./lua_modules/?/init.lua"
-
 func registerLoader(v *VM) {
 	pkg := NewTable(0, 8)
 
-	path := baseSearchPath
-	if libRoot := os.Getenv("LUASCRIPT_LIB"); libRoot != "" {
-		libRoot = strings.TrimRight(libRoot, "/\\")
-		path += ";" +
-			libRoot + "/?.lsc;" +
-			libRoot + "/?.lua;" +
-			libRoot + "/?/init.lsc;" +
-			libRoot + "/?/init.lua"
-	}
-	pkg.Set("path", path)
+	pkg.Set("path", compiler.DefaultSearchPath())
 
 	pkg.Set("config", "/\n;\n?\n!\n-\n")
 
@@ -50,11 +39,7 @@ func (v *VM) AddScriptDir(dir string) {
 	if !ok {
 		return
 	}
-	dir = strings.TrimRight(filepath.ToSlash(dir), "/")
-	prefix := dir + "/?.lsc;" +
-		dir + "/?.lua;" +
-		dir + "/?/init.lsc;" +
-		dir + "/?/init.lua"
+	prefix := compiler.SearchPatterns(strings.TrimRight(filepath.ToSlash(dir), "/"))
 	if cur, _ := pkg.Get("path").(string); cur != "" {
 		pkg.Set("path", prefix+";"+cur)
 		return
@@ -133,33 +118,37 @@ func pickRet(results []Value) Value {
 }
 
 func searchpath(name, path, sep, rep string) (string, string) {
-	modPath := name
-	if sep != "" && rep != "" {
-		modPath = strings.ReplaceAll(modPath, sep, rep)
-	}
+	found, files := compiler.SearchPath(name, path, sep, rep)
 	var tried strings.Builder
-	for tmpl := range strings.SplitSeq(path, ";") {
-		if tmpl == "" {
-			continue
-		}
-		full := strings.ReplaceAll(tmpl, "?", modPath)
-		if _, err := os.Stat(full); err == nil {
-			return full, ""
-		}
-		tried.WriteString("\n\tno file '")
-		tried.WriteString(full)
-		tried.WriteString("'")
+	for _, file := range files {
+		fmt.Fprintf(&tried, "\n\tno file '%s'", file)
 	}
-	return "", tried.String()
+	return found, tried.String()
 }
 
 func (v *VM) CompileFile(path, src string) (*bytecode.InstructionSet, error) {
-	main, err := bccache.CompileCached(src)
+	if v.modules == nil {
+		v.modules = &compiler.Modules{Search: v.searchModule}
+	}
+	main, err := bccache.CompileCached(src, v.modules)
 	if err != nil {
 		return nil, diag.InFile(err, path)
 	}
 	main.SetSource(path)
 	return main, nil
+}
+
+func (v *VM) searchModule(name string) string {
+	pkg, ok := v.Globals.Get("package").(*Table)
+	if !ok {
+		return ""
+	}
+	if preload, ok := pkg.Get("preload").(*Table); ok && preload.Get(name) != nil {
+		return ""
+	}
+	path, _ := pkg.Get("path").(string)
+	found, _ := searchpath(name, path, ".", "/")
+	return found
 }
 
 func builtinSearchpath(_ *VM, args []Value) []Value {

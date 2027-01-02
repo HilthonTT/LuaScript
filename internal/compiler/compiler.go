@@ -15,6 +15,19 @@ func CompileToInstructions(input string, pm parser.Mode) ([]*bytecode.Instructio
 }
 
 func CompileToInstructionsWith(g *bytecode.Generator, input string, pm parser.Mode) ([]*bytecode.InstructionSet, error) {
+	return compile(g, input, pm, nil)
+}
+
+func CompileFile(input string, mods *Modules) (*bytecode.InstructionSet, []Dependency, error) {
+	var deps []Dependency
+	chunks, err := compile(bytecode.NewGenerator(), input, parser.NormalMode, mods.require(&deps))
+	if err != nil {
+		return nil, nil, err
+	}
+	return chunks[0], deps, nil
+}
+
+func compile(g *bytecode.Generator, input string, pm parser.Mode, require func(string) *typecheck.Type) ([]*bytecode.InstructionSet, error) {
 	l := lexer.New(input)
 	p := parser.New(l)
 	p.Mode = pm
@@ -31,8 +44,9 @@ func CompileToInstructionsWith(g *bytecode.Generator, input string, pm parser.Mo
 
 	if l.ModeDirective != "nocheck" {
 		opts := typecheck.Options{
-			Strict: l.ModeDirective == "strict",
-			REPL:   pm == parser.REPLMode,
+			Strict:  l.ModeDirective == "strict",
+			REPL:    pm == parser.REPLMode,
+			Require: require,
 		}
 		if errs := typecheck.Check(program, opts); len(errs) > 0 {
 			return nil, &typecheck.TypeErrors{Errors: errs}

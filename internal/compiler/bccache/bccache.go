@@ -1,8 +1,10 @@
 package bccache
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +12,6 @@ import (
 
 	"github.com/hilthontt/luascript/v3/internal/compiler"
 	"github.com/hilthontt/luascript/v3/internal/compiler/bytecode"
-	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 	"github.com/hilthontt/luascript/v3/internal/version"
 )
 
@@ -30,39 +31,49 @@ func Disabled() bool {
 	return os.Getenv("LUASCRIPT_NOCACHE") != ""
 }
 
-func CompileCached(src string) (*bytecode.InstructionSet, error) {
-	if Disabled() {
-		return compileFresh(src)
+func CompileCached(src string, mods *compiler.Modules) (*bytecode.InstructionSet, error) {
+	path, ok := "", false
+	if !Disabled() {
+		path, ok = entryPath(src, mods != nil)
 	}
-	path, ok := entryPath(src)
 	if ok {
-		if f, err := os.Open(path); err == nil {
-			main, derr := bytecode.DeserializeChunk(f)
-			f.Close()
-			if derr == nil {
-				return main, nil
-			}
+		if main := load(path, mods); main != nil {
+			return main, nil
 		}
 	}
-	main, err := compileFresh(src)
+	main, deps, err := compiler.CompileFile(src, mods)
 	if err != nil {
 		return nil, err
 	}
 	if ok {
-		store(path, main)
+		store(path, main, deps)
 	}
 	return main, nil
 }
 
-func compileFresh(src string) (*bytecode.InstructionSet, error) {
-	chunks, err := compiler.CompileToInstructions(src, parser.NormalMode)
+func load(path string, mods *compiler.Modules) *bytecode.InstructionSet {
+	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	return chunks[0], nil
+	defer f.Close()
+	r := bufio.NewReader(f)
+	header, err := r.ReadBytes('\n')
+	if err != nil {
+		return nil
+	}
+	var deps []compiler.Dependency
+	if json.Unmarshal(header, &deps) != nil || !mods.Current(deps) {
+		return nil
+	}
+	main, err := bytecode.DeserializeChunk(r)
+	if err != nil {
+		return nil
+	}
+	return main
 }
 
-func entryPath(src string) (string, bool) {
+func entryPath(src string, typedModules bool) (string, bool) {
 	dir := os.Getenv("LUASCRIPT_CACHE_DIR")
 	if dir == "" {
 		base, err := os.UserCacheDir()
@@ -75,19 +86,26 @@ func entryPath(src string) (string, bool) {
 		return "", false
 	}
 	h := sha256.New()
-	fmt.Fprintf(h, "luascript-bc\x00%d\x00%d\x00%s\x00%s\x00",
-		bytecode.SerialVersion, bytecode.InstructionCount, version.GetVersionString(), buildStamp())
+	fmt.Fprintf(h, "luascript-bc\x00%t\x00%d\x00%d\x00%s\x00%s\x00",
+		typedModules, bytecode.SerialVersion, bytecode.InstructionCount, version.GetVersionString(), buildStamp())
 	h.Write([]byte(src))
 	return filepath.Join(dir, hex.EncodeToString(h.Sum(nil))+".lscb"), true
 }
 
-func store(path string, main *bytecode.InstructionSet) {
+func store(path string, main *bytecode.InstructionSet, deps []compiler.Dependency) {
+	header, err := json.Marshal(deps)
+	if err != nil {
+		return
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".lscb-*")
 	if err != nil {
 		return
 	}
 	tmpName := tmp.Name()
-	serr := bytecode.SerializeChunk(tmp, main)
+	_, serr := tmp.Write(append(header, '\n'))
+	if serr == nil {
+		serr = bytecode.SerializeChunk(tmp, main)
+	}
 	cerr := tmp.Close()
 	if serr != nil || cerr != nil {
 		os.Remove(tmpName)

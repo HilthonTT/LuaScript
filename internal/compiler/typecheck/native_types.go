@@ -16,7 +16,13 @@ func (c *checker) requireModuleType(call *ast.CallExpression) *Type {
 	if !c.builtinInScope("require") || c.assignedSomewhere["require"] {
 		return nil
 	}
-	return nativeModules()[lit.Value]
+	if t, ok := nativeModules()[lit.Value]; ok {
+		return t
+	}
+	if c.opts.Require == nil {
+		return nil
+	}
+	return c.importedType(lit.Value, c.opts.Require(lit.Value))
 }
 
 func NativeModuleFields(name string) (map[string]bool, bool) {

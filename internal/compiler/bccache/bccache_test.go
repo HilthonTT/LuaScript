@@ -34,7 +34,7 @@ func entries(t *testing.T, dir string) []string {
 func TestCompileCachedStoresAndHits(t *testing.T) {
 	dir := withTempCache(t)
 
-	first, err := CompileCached(testSrc)
+	first, err := CompileCached(testSrc, nil)
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestCompileCachedStoresAndHits(t *testing.T) {
 		t.Fatalf("expected 1 cache entry, got %d", len(files))
 	}
 
-	second, err := CompileCached(testSrc)
+	second, err := CompileCached(testSrc, nil)
 	if err != nil {
 		t.Fatalf("cached compile: %v", err)
 	}
@@ -62,10 +62,10 @@ func TestCompileCachedStoresAndHits(t *testing.T) {
 
 func TestCompileCachedDistinguishesSources(t *testing.T) {
 	dir := withTempCache(t)
-	if _, err := CompileCached("return 1"); err != nil {
+	if _, err := CompileCached("return 1", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CompileCached("return 2"); err != nil {
+	if _, err := CompileCached("return 2", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(entries(t, dir)); got != 2 {
@@ -75,7 +75,7 @@ func TestCompileCachedDistinguishesSources(t *testing.T) {
 
 func TestCompileCachedRecoversFromCorruptEntry(t *testing.T) {
 	dir := withTempCache(t)
-	if _, err := CompileCached(testSrc); err != nil {
+	if _, err := CompileCached(testSrc, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range entries(t, dir) {
@@ -83,7 +83,7 @@ func TestCompileCachedRecoversFromCorruptEntry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	main, err := CompileCached(testSrc)
+	main, err := CompileCached(testSrc, nil)
 	if err != nil {
 		t.Fatalf("corrupt entry was not recovered: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestCompileCachedRecoversFromCorruptEntry(t *testing.T) {
 
 func TestCompileCachedNeverCachesErrors(t *testing.T) {
 	dir := withTempCache(t)
-	if _, err := CompileCached("local = broken ("); err == nil {
+	if _, err := CompileCached("local = broken (", nil); err == nil {
 		t.Fatal("expected a compile error")
 	}
 	if got := len(entries(t, dir)); got != 0 {
@@ -105,7 +105,7 @@ func TestCompileCachedNeverCachesErrors(t *testing.T) {
 func TestNocacheDisables(t *testing.T) {
 	dir := withTempCache(t)
 	t.Setenv("LUASCRIPT_NOCACHE", "1")
-	if _, err := CompileCached(testSrc); err != nil {
+	if _, err := CompileCached(testSrc, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(entries(t, dir)); got != 0 {

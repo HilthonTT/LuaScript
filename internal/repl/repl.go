@@ -13,7 +13,6 @@ import (
 	"github.com/hilthontt/luascript/v3/internal/compiler"
 	"github.com/hilthontt/luascript/v3/internal/compiler/bytecode"
 	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
-	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 	parserrors "github.com/hilthontt/luascript/v3/internal/compiler/parser/errors"
 	"github.com/hilthontt/luascript/v3/internal/compiler/typecheck"
 	"github.com/hilthontt/luascript/v3/internal/docs"
@@ -375,13 +374,13 @@ func (r *REPL) DisassembleFile(path string) {
 		fmt.Fprintln(os.Stderr, "luascript:", err)
 		os.Exit(1)
 	}
-	chunks, err := compiler.CompileToInstructions(string(src), parser.NormalMode)
+	main, _, err := compiler.CompileFile(string(src), compiler.FileModules(filepath.Dir(path)))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "luascript:", diag.InFile(err, path))
 		os.Exit(1)
 	}
 
-	fmt.Print(bytecode.Disassemble(chunks))
+	fmt.Print(bytecode.Disassemble([]*bytecode.InstructionSet{main}))
 }
 
 func newCompleter() *readline.PrefixCompleter {
