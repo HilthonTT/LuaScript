@@ -1,6 +1,6 @@
 package typecheck
 
-func assignable(from, to *Type) bool {
+func (r *relation) assignable(from, to *Type) bool {
 	if from == nil || to == nil {
 		return true
 	}
@@ -14,7 +14,7 @@ func assignable(from, to *Type) bool {
 			return from.AliasName == to.AliasName
 		}
 		if from.Kind == KindTypeParam && from.Bound != nil {
-			return assignable(from.Bound, to)
+			return r.assignable(from.Bound, to)
 		}
 		return true
 	}
@@ -32,7 +32,7 @@ func assignable(from, to *Type) bool {
 
 	if from.Kind == KindUnion {
 		for _, m := range from.Union {
-			if !assignable(m, to) {
+			if !r.assignable(m, to) {
 				return false
 			}
 		}
@@ -41,7 +41,7 @@ func assignable(from, to *Type) bool {
 
 	if to.Kind == KindUnion {
 		for _, m := range to.Union {
-			if assignable(from, m) {
+			if r.assignable(from, m) {
 				return true
 			}
 		}
@@ -63,38 +63,41 @@ func assignable(from, to *Type) bool {
 		case KindNumber, KindString, KindBoolean, KindNil:
 			return true
 		case KindFunction:
-			return assignableFunction(from.Fn, to.Fn)
+			return r.assignableFunction(from.Fn, to.Fn)
 		case KindTable:
-			return assignableTable(from.Table, to.Table)
+			return r.assignableTable(from.Table, to.Table)
 		}
 	}
 
 	return false
 }
 
-func assignableFunction(from, to *FunctionShape) bool {
-	if from == nil || to == nil {
+func (r *relation) assignableFunction(from, to *FunctionShape) bool {
+	if from == nil || to == nil || from == to {
 		return from == to
 	}
+	return r.assume(typePair{from, to, true}, func() bool { return r.assignableFunctionShape(from, to) })
+}
 
+func (r *relation) assignableFunctionShape(from, to *FunctionShape) bool {
 	switch {
 	case from.IsVararg:
 		if len(from.Params) > len(to.Params) {
 			return false
 		}
 		for i, p := range from.Params {
-			if !assignable(to.Params[i], p) {
+			if !r.assignable(to.Params[i], p) {
 				return false
 			}
 		}
 		va := orAny(from.VarargType)
 		for _, p := range to.Params[len(from.Params):] {
-			if !assignable(p, va) {
+			if !r.assignable(p, va) {
 				return false
 			}
 		}
 		if to.IsVararg {
-			if !assignable(orAny(to.VarargType), va) {
+			if !r.assignable(orAny(to.VarargType), va) {
 				return false
 			}
 		}
@@ -108,7 +111,7 @@ func assignableFunction(from, to *FunctionShape) bool {
 			if i < len(to.Params) {
 				arg = to.Params[i]
 			}
-			if !assignable(arg, p) {
+			if !r.assignable(arg, p) {
 				return false
 			}
 		}
@@ -120,19 +123,22 @@ func assignableFunction(from, to *FunctionShape) bool {
 	if len(from.Returns) < len(to.Returns) {
 		return false
 	}
-	for i, r := range to.Returns {
-		if !assignable(from.Returns[i], r) {
+	for i, want := range to.Returns {
+		if !r.assignable(from.Returns[i], want) {
 			return false
 		}
 	}
 	return true
 }
 
-func assignableTable(from, to *TableShape) bool {
-	if from == nil || to == nil {
+func (r *relation) assignableTable(from, to *TableShape) bool {
+	if from == nil || to == nil || from == to {
 		return from == to
 	}
+	return r.assume(typePair{from, to, true}, func() bool { return r.assignableTableShape(from, to) })
+}
 
+func (r *relation) assignableTableShape(from, to *TableShape) bool {
 	fromIdx := make(map[string]*Type, len(from.Fields))
 	for _, f := range from.Fields {
 		fromIdx[f.Key] = f.Type
@@ -142,13 +148,13 @@ func assignableTable(from, to *TableShape) bool {
 		got, ok := fromIdx[f.Key]
 		if !ok {
 			if from.Indexer != nil &&
-				assignable(stringT, from.Indexer.Key) &&
-				assignable(from.Indexer.Value, f.Type) {
+				r.assignable(stringT, from.Indexer.Key) &&
+				r.assignable(from.Indexer.Value, f.Type) {
 				continue
 			}
 			return false
 		}
-		if !Same(got, f.Type) {
+		if !r.same(got, f.Type) {
 			return false
 		}
 	}
@@ -162,13 +168,13 @@ func assignableTable(from, to *TableShape) bool {
 			if toFieldNames[f.Key] {
 				continue
 			}
-			if !assignable(f.Type, to.Indexer.Value) {
+			if !r.assignable(f.Type, to.Indexer.Value) {
 				return false
 			}
 		}
 		if from.Indexer != nil {
-			if !assignable(from.Indexer.Key, to.Indexer.Key) ||
-				!assignable(from.Indexer.Value, to.Indexer.Value) {
+			if !r.assignable(from.Indexer.Key, to.Indexer.Key) ||
+				!r.assignable(from.Indexer.Value, to.Indexer.Value) {
 				return false
 			}
 		}

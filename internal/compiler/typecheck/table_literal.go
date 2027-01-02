@@ -195,7 +195,7 @@ func (c *checker) checkTableLiteralShape(t *ast.TableConstructor, want *Type, pa
 		if provided[f.Key] || assignable(nilT, f.Type) {
 			continue
 		}
-		if _, isImpl := impl[f.Key]; isImpl {
+		if _, isImpl := impl[f.Key]; isImpl || shape.methods[f.Key] {
 			continue
 		}
 		c.errf(t.Line(), "missing-field",

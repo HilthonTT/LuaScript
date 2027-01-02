@@ -1,6 +1,7 @@
 package typecheck
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -33,6 +34,8 @@ type Type struct {
 	Bound *Type
 
 	AliasName string
+
+	incomplete bool
 }
 
 type FunctionShape struct {
@@ -48,8 +51,9 @@ type FunctionShape struct {
 }
 
 type StructCtor struct {
-	Name  string
-	Shape *TableShape
+	Name    string
+	Shape   *TableShape
+	Members map[string]*Type
 }
 
 type LiteralValue struct {
@@ -63,6 +67,8 @@ type LiteralValue struct {
 type TableShape struct {
 	Fields  []TableField
 	Indexer *Indexer
+
+	methods map[string]bool
 }
 
 type TableField struct {
@@ -169,11 +175,11 @@ func Intersect(members ...*Type) *Type {
 	return NewTable(fields, indexer)
 }
 
-func Same(a, b *Type) bool {
+func (r *relation) same(a, b *Type) bool {
 	if a == b {
 		return true
 	}
-	if a == nil || b == nil || a.Kind != b.Kind {
+	if a == nil || b == nil || a.Kind != b.Kind || a.incomplete || b.incomplete {
 		return false
 	}
 	switch a.Kind {
@@ -185,11 +191,11 @@ func Same(a, b *Type) bool {
 	case KindTypeParam:
 		return a.AliasName == b.AliasName
 	case KindFunction:
-		return sameFunction(a.Fn, b.Fn)
+		return r.sameFunction(a.Fn, b.Fn)
 	case KindTable:
-		return sameTable(a.Table, b.Table)
+		return r.sameTable(a.Table, b.Table)
 	case KindUnion:
-		return sameUnion(a.Union, b.Union)
+		return r.sameUnion(a.Union, b.Union)
 	}
 	return false
 }
@@ -212,10 +218,14 @@ func sameLiteral(a, b *LiteralValue) bool {
 	return false
 }
 
-func sameFunction(a, b *FunctionShape) bool {
-	if a == nil || b == nil {
+func (r *relation) sameFunction(a, b *FunctionShape) bool {
+	if a == nil || b == nil || a == b {
 		return a == b
 	}
+	return r.assume(typePair{a, b, false}, func() bool { return r.sameFunctionShape(a, b) })
+}
+
+func (r *relation) sameFunctionShape(a, b *FunctionShape) bool {
 	if len(a.Params) != len(b.Params) || len(a.Returns) != len(b.Returns) {
 		return false
 	}
@@ -223,25 +233,29 @@ func sameFunction(a, b *FunctionShape) bool {
 		return false
 	}
 	for i := range a.Params {
-		if !Same(a.Params[i], b.Params[i]) {
+		if !r.same(a.Params[i], b.Params[i]) {
 			return false
 		}
 	}
 	for i := range a.Returns {
-		if !Same(a.Returns[i], b.Returns[i]) {
+		if !r.same(a.Returns[i], b.Returns[i]) {
 			return false
 		}
 	}
-	if a.IsVararg && !Same(orAny(a.VarargType), orAny(b.VarargType)) {
+	if a.IsVararg && !r.same(orAny(a.VarargType), orAny(b.VarargType)) {
 		return false
 	}
 	return true
 }
 
-func sameTable(a, b *TableShape) bool {
-	if a == nil || b == nil {
+func (r *relation) sameTable(a, b *TableShape) bool {
+	if a == nil || b == nil || a == b {
 		return a == b
 	}
+	return r.assume(typePair{a, b, false}, func() bool { return r.sameTableShape(a, b) })
+}
+
+func (r *relation) sameTableShape(a, b *TableShape) bool {
 	if len(a.Fields) != len(b.Fields) {
 		return false
 	}
@@ -251,7 +265,7 @@ func sameTable(a, b *TableShape) bool {
 	}
 	for _, f := range a.Fields {
 		t, ok := bIdx[f.Key]
-		if !ok || !Same(f.Type, t) {
+		if !ok || !r.same(f.Type, t) {
 			return false
 		}
 	}
@@ -261,10 +275,10 @@ func sameTable(a, b *TableShape) bool {
 	case a.Indexer == nil || b.Indexer == nil:
 		return false
 	}
-	return Same(a.Indexer.Key, b.Indexer.Key) && Same(a.Indexer.Value, b.Indexer.Value)
+	return r.same(a.Indexer.Key, b.Indexer.Key) && r.same(a.Indexer.Value, b.Indexer.Value)
 }
 
-func sameUnion(a, b []*Type) bool {
+func (r *relation) sameUnion(a, b []*Type) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -272,7 +286,7 @@ func sameUnion(a, b []*Type) bool {
 outer:
 	for _, x := range a {
 		for i, y := range b {
-			if !used[i] && Same(x, y) {
+			if !used[i] && r.same(x, y) {
 				used[i] = true
 				continue outer
 			}
@@ -289,13 +303,22 @@ func orAny(t *Type) *Type {
 	return t
 }
 
-func (t *Type) String() string {
+func (t *Type) String() string { return new(typePrinter).format(t) }
+
+type typePrinter struct{ open []*Type }
+
+func (p *typePrinter) format(t *Type) string {
 	if t == nil {
 		return "?"
 	}
 	if t.AliasName != "" {
 		return t.AliasName
 	}
+	if slices.Contains(p.open, t) {
+		return "..."
+	}
+	p.open = append(p.open, t)
+	defer func() { p.open = p.open[:len(p.open)-1] }()
 	switch t.Kind {
 	case KindNumber:
 		return "number"
@@ -319,13 +342,13 @@ func (t *Type) String() string {
 		}
 		return "?T"
 	case KindFunction:
-		return formatFunction(t.Fn)
+		return p.function(t.Fn)
 	case KindTable:
-		return formatTable(t.Table)
+		return p.table(t.Table)
 	case KindUnion:
 		parts := make([]string, len(t.Union))
 		for i, m := range t.Union {
-			parts[i] = m.String()
+			parts[i] = p.format(m)
 		}
 		return strings.Join(parts, " | ")
 	}
@@ -350,17 +373,17 @@ func formatLiteral(l *LiteralValue) string {
 	return "?"
 }
 
-func formatFunction(f *FunctionShape) string {
+func (p *typePrinter) function(f *FunctionShape) string {
 	if f == nil {
 		return "function"
 	}
 	parts := make([]string, 0, len(f.Params)+1)
-	for _, p := range f.Params {
-		parts = append(parts, p.String())
+	for _, t := range f.Params {
+		parts = append(parts, p.format(t))
 	}
 	if f.IsVararg {
 		if f.VarargType != nil {
-			parts = append(parts, "...: "+f.VarargType.String())
+			parts = append(parts, "...: "+p.format(f.VarargType))
 		} else {
 			parts = append(parts, "...")
 		}
@@ -373,11 +396,11 @@ func formatFunction(f *FunctionShape) string {
 	case 0:
 		b.WriteString("()")
 	case 1:
-		b.WriteString(f.Returns[0].String())
+		b.WriteString(p.format(f.Returns[0]))
 	default:
 		rets := make([]string, len(f.Returns))
 		for i, r := range f.Returns {
-			rets[i] = r.String()
+			rets[i] = p.format(r)
 		}
 		b.WriteString("(")
 		b.WriteString(strings.Join(rets, ", "))
@@ -386,16 +409,16 @@ func formatFunction(f *FunctionShape) string {
 	return b.String()
 }
 
-func formatTable(t *TableShape) string {
+func (p *typePrinter) table(t *TableShape) string {
 	if t == nil {
 		return "{}"
 	}
 	parts := make([]string, 0, len(t.Fields)+1)
 	if t.Indexer != nil {
-		parts = append(parts, "["+t.Indexer.Key.String()+"]: "+t.Indexer.Value.String())
+		parts = append(parts, "["+p.format(t.Indexer.Key)+"]: "+p.format(t.Indexer.Value))
 	}
 	for _, f := range t.Fields {
-		parts = append(parts, f.Key+": "+f.Type.String())
+		parts = append(parts, f.Key+": "+p.format(f.Type))
 	}
 	if len(parts) == 0 {
 		return "{}"

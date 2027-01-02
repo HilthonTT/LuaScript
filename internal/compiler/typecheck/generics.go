@@ -1,24 +1,23 @@
 package typecheck
 
-import "github.com/hilthontt/luascript/v3/internal/compiler/ast"
+import (
+	"maps"
+	"slices"
 
-// bindAliases gives each type parameter the type at its index as its meaning,
-// and returns the function that restores what the names meant before.
-func (c *checker) bindAliases(params []ast.TypeParam, types []*Type) (restore func()) {
-	saved := make(map[string]*Type, len(params))
+	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
+)
+
+// bindTypeParams gives each type parameter the type at its index as its
+// meaning, and returns the function that restores what the names meant before.
+func (c *checker) bindTypeParams(params []ast.TypeParam, types []*Type) (restore func()) {
+	saved := c.env.params
+	bound := make(map[string]*Type, len(saved)+len(params))
+	maps.Copy(bound, saved)
 	for i, tp := range params {
-		saved[tp.Name] = c.env.aliases[tp.Name]
-		c.env.aliases[tp.Name] = types[i]
+		bound[tp.Name] = types[i]
 	}
-	return func() {
-		for name, t := range saved {
-			if t != nil {
-				c.env.aliases[name] = t
-			} else {
-				delete(c.env.aliases, name)
-			}
-		}
-	}
+	c.env.params = bound
+	return func() { c.env.params = saved }
 }
 
 func (c *checker) pushTypeParams(params []ast.TypeParam) func() {
@@ -26,7 +25,7 @@ func (c *checker) pushTypeParams(params []ast.TypeParam) func() {
 	for i, tp := range params {
 		types[i] = &Type{Kind: KindTypeParam, AliasName: tp.Name}
 	}
-	restore := c.bindAliases(params, types)
+	restore := c.bindTypeParams(params, types)
 	for i, tp := range params {
 		if tp.Constraint != nil {
 			types[i].Bound = c.resolveAST(tp.Constraint)
@@ -60,7 +59,7 @@ func (c *checker) resolveTypeApplication(app *ast.TypeApplication) *Type {
 	}
 	if c.instDepth >= maxInstantiationDepth {
 		c.errf(app.Line(), "recursive-generic",
-			"generic type %q expands recursively — self-referential generic types are not supported", app.Name)
+			"generic type %q expands recursively into ever larger types", app.Name)
 		c.instAborted = true
 		return anyT
 	}
@@ -74,7 +73,7 @@ func (c *checker) resolveTypeApplication(app *ast.TypeApplication) *Type {
 
 	g, ok := c.env.generics[app.Name]
 	if !ok {
-		if _, isAlias := c.env.aliases[app.Name]; isAlias {
+		if c.lookupAlias(app.Name) != neverT {
 			c.errf(app.Line(), "not-generic",
 				"type %q is not generic but was given type arguments", app.Name)
 		} else {
@@ -93,42 +92,56 @@ func (c *checker) resolveTypeApplication(app *ast.TypeApplication) *Type {
 	for i, a := range app.Args {
 		args[i] = c.resolveAST(a)
 	}
+	if t := c.findInstance(app.Name, args); t != nil {
+		return t
+	}
 	for i, tp := range g.params {
 		if tp.Constraint == nil {
 			continue
 		}
 		bound := c.resolveAST(tp.Constraint)
-		if !assignable(args[i], bound) {
-			c.errf(app.Line(), "constraint",
-				"type argument %q does not satisfy the constraint %q on %q",
-				args[i].String(), bound.String(), tp.Name)
-		}
+		c.whenResolved(func() {
+			if !assignable(args[i], bound) {
+				c.errf(app.Line(), "constraint",
+					"type argument %q does not satisfy the constraint %q on %q",
+					args[i].String(), bound.String(), tp.Name)
+			}
+		})
 	}
-	restore := c.bindParamTypes(g.params, args)
-	defer restore()
 
-	t := c.resolveAST(g.target)
-	if t != nil && t.AliasName == "" {
-		withName := *t
-		withName.AliasName = app.String()
-		return &withName
+	t := &Type{Kind: KindAny, AliasName: c.instanceName(app, args), incomplete: true}
+	c.res.instances = append(c.res.instances, instance{app.Name, args, t})
+	c.res.active++
+	outer := c.env.params
+	c.env.params = nil
+	c.bindTypeParams(g.params, namedArgs(args))
+	body := c.resolveAST(g.target)
+	if c.instAborted {
+		body = anyT
 	}
+	c.complete(app.Line(), t, body)
+	c.env.params = outer
+	c.leaveResolve()
 	return t
 }
 
-func (c *checker) bindParamTypes(params []ast.TypeParam, args []*Type) func() {
-	types := make([]*Type, len(params))
-	for i := range params {
-		bound := *args[i]
-		if bound.AliasName == "" {
-			bound.AliasName = args[i].String()
+func namedArgs(args []*Type) []*Type {
+	out := make([]*Type, len(args))
+	for i, a := range args {
+		out[i] = a
+		if a.AliasName == "" && !a.incomplete {
+			named := *a
+			named.AliasName = a.String()
+			out[i] = &named
 		}
-		types[i] = &bound
 	}
-	return c.bindAliases(params, types)
+	return out
 }
 
-func (c *checker) instantiateCall(line int, fn *FunctionShape, args []*Type) []*Type {
+func (c *checker) inferTypeArgs(line int, fn *FunctionShape, args []*Type) map[string]*Type {
+	if len(fn.TypeParams) == 0 {
+		return nil
+	}
 	subst := map[string]*Type{}
 	for _, name := range fn.TypeParams {
 		subst[name] = nil
@@ -148,38 +161,42 @@ func (c *checker) instantiateCall(line int, fn *FunctionShape, args []*Type) []*
 				t.String(), bound.String(), name)
 		}
 	}
-	out := make([]*Type, len(fn.Returns))
-	for i, r := range fn.Returns {
-		out[i] = substitute(r, subst)
-	}
-	return out
+	return subst
 }
 
 func unify(declared, actual *Type, subst map[string]*Type) {
+	unifier{subst, map[[2]*Type]bool{}}.unify(declared, actual)
+}
+
+type unifier struct {
+	subst map[string]*Type
+	seen  map[[2]*Type]bool
+}
+
+func (u unifier) unify(declared, actual *Type) {
 	if declared == nil || actual == nil {
 		return
 	}
 	if declared.Kind == KindTypeParam {
-		if _, tracked := subst[declared.AliasName]; tracked {
-			if subst[declared.AliasName] == nil {
-				subst[declared.AliasName] = widen(actual)
-			}
+		if bound, tracked := u.subst[declared.AliasName]; tracked && bound == nil {
+			u.subst[declared.AliasName] = widen(actual)
 		}
 		return
 	}
-	if actual.Kind == KindAny {
+	if actual.Kind == KindAny || u.seen[[2]*Type{declared, actual}] {
 		return
 	}
+	u.seen[[2]*Type{declared, actual}] = true
 	switch declared.Kind {
 	case KindFunction:
 		if actual.Kind == KindFunction && declared.Fn != nil && actual.Fn != nil {
 			m := min(len(declared.Fn.Params), len(actual.Fn.Params))
 			for i := range m {
-				unify(declared.Fn.Params[i], actual.Fn.Params[i], subst)
+				u.unify(declared.Fn.Params[i], actual.Fn.Params[i])
 			}
 			r := min(len(declared.Fn.Returns), len(actual.Fn.Returns))
 			for i := range r {
-				unify(declared.Fn.Returns[i], actual.Fn.Returns[i], subst)
+				u.unify(declared.Fn.Returns[i], actual.Fn.Returns[i])
 			}
 		}
 	case KindTable:
@@ -190,11 +207,11 @@ func unify(declared, actual *Type, subst map[string]*Type) {
 			}
 			for _, f := range declared.Table.Fields {
 				if af, ok := actualFields[f.Key]; ok {
-					unify(f.Type, af, subst)
+					u.unify(f.Type, af)
 				}
 			}
 			if declared.Table.Indexer != nil && actual.Table.Indexer != nil {
-				unify(declared.Table.Indexer.Value, actual.Table.Indexer.Value, subst)
+				u.unify(declared.Table.Indexer.Value, actual.Table.Indexer.Value)
 			}
 		}
 	}
@@ -202,67 +219,113 @@ func unify(declared, actual *Type, subst map[string]*Type) {
 
 func substitute(t *Type, subst map[string]*Type) *Type {
 	if t == nil {
+		return nil
+	}
+	return substitution{subst, map[*Type]*Type{}}.apply(t)
+}
+
+type substitution struct {
+	subst map[string]*Type
+	done  map[*Type]*Type
+}
+
+func (s substitution) affects(t *Type, seen map[*Type]bool) bool {
+	if t == nil || seen[t] {
+		return false
+	}
+	seen[t] = true
+	anyOf := func(ts []*Type) bool {
+		for _, m := range ts {
+			if s.affects(m, seen) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case t.Kind == KindTypeParam:
+		return s.subst[t.AliasName] != nil
+	case t.Kind == KindUnion:
+		return anyOf(t.Union)
+	case t.Kind == KindFunction && t.Fn != nil:
+		return anyOf(t.Fn.Params) || anyOf(t.Fn.Returns) || s.affects(t.Fn.VarargType, seen)
+	case t.Kind == KindTable && t.Table != nil:
+		for _, f := range t.Table.Fields {
+			if s.affects(f.Type, seen) {
+				return true
+			}
+		}
+		idx := t.Table.Indexer
+		return idx != nil && (s.affects(idx.Key, seen) || s.affects(idx.Value, seen))
+	}
+	return false
+}
+
+func (s substitution) apply(t *Type) *Type {
+	if out, ok := s.done[t]; ok {
+		return out
+	}
+	if !s.affects(t, map[*Type]bool{}) {
 		return t
 	}
 	switch t.Kind {
 	case KindTypeParam:
-		if b, ok := subst[t.AliasName]; ok && b != nil {
-			return b
-		}
-		return t
+		return s.subst[t.AliasName]
 	case KindUnion:
-		members := make([]*Type, len(t.Union))
-		for i, m := range t.Union {
-			members[i] = substitute(m, subst)
-		}
-		return NewUnion(members...)
+		return s.union(t)
 	case KindFunction:
-		if t.Fn == nil {
-			return t
+		fn := *t.Fn
+		out := &Type{Kind: KindFunction, AliasName: t.AliasName, Fn: &fn}
+		s.done[t] = out
+		fn.Params, fn.Returns = s.all(t.Fn.Params), s.all(t.Fn.Returns)
+		if fn.VarargType != nil {
+			fn.VarargType = s.apply(fn.VarargType)
 		}
-		params := substituteAll(t.Fn.Params, subst)
-		returns := substituteAll(t.Fn.Returns, subst)
-		va := t.Fn.VarargType
-		if va != nil {
-			va = substitute(va, subst)
-		}
-		return &Type{Kind: KindFunction, AliasName: t.AliasName, Fn: &FunctionShape{
-			Params: params, Returns: returns, IsVararg: t.Fn.IsVararg,
-			VarargType: va, TypeParams: t.Fn.TypeParams, TypeBounds: t.Fn.TypeBounds,
-			Struct: t.Fn.Struct,
-		}}
-	case KindTable:
-		if t.Table == nil {
-			return t
-		}
-		changed := false
-		fields := make([]TableField, len(t.Table.Fields))
-		for i, f := range t.Table.Fields {
-			fields[i] = TableField{Key: f.Key, Type: substitute(f.Type, subst)}
-			changed = changed || fields[i].Type != f.Type
-		}
-		var idx *Indexer
-		if t.Table.Indexer != nil {
-			idx = &Indexer{
-				Key:   substitute(t.Table.Indexer.Key, subst),
-				Value: substitute(t.Table.Indexer.Value, subst),
-			}
-			changed = changed || idx.Key != t.Table.Indexer.Key || idx.Value != t.Table.Indexer.Value
-		}
-		nt := NewTable(fields, idx)
-		// A name like "Box<T>" would misdescribe the instantiated shape.
-		if !changed {
-			nt.AliasName = t.AliasName
-		}
-		return nt
+		return out
 	}
-	return t
+	out := NewTable(make([]TableField, len(t.Table.Fields)), nil)
+	s.done[t] = out
+	for i, f := range t.Table.Fields {
+		out.Table.Fields[i] = TableField{Key: f.Key, Type: s.apply(f.Type)}
+	}
+	if idx := t.Table.Indexer; idx != nil {
+		out.Table.Indexer = &Indexer{Key: s.apply(idx.Key), Value: s.apply(idx.Value)}
+	}
+	return out
 }
 
-func substituteAll(ts []*Type, subst map[string]*Type) []*Type {
+func (s substitution) union(t *Type) *Type {
+	out := &Type{Kind: KindUnion}
+	s.done[t] = out
+	for _, m := range s.all(t.Union) {
+		switch {
+		case m.Kind == KindAny:
+			*out = *anyT
+			return out
+		case m.Kind == KindUnion:
+			out.Union = append(out.Union, m.Union...)
+		default:
+			out.Union = append(out.Union, m)
+		}
+	}
+	kept := out.Union[:0]
+	for _, m := range out.Union {
+		simple := m.Kind != KindTable && m.Kind != KindFunction
+		if !slices.ContainsFunc(kept, func(k *Type) bool { return k == m || simple && Same(k, m) }) {
+			kept = append(kept, m)
+		}
+	}
+	out.Union = kept
+	if len(kept) == 1 {
+		*out = *kept[0]
+	}
+	return out
+}
+
+func (s substitution) all(ts []*Type) []*Type {
 	out := make([]*Type, len(ts))
 	for i, t := range ts {
-		out[i] = substitute(t, subst)
+		out[i] = s.apply(t)
 	}
 	return out
 }

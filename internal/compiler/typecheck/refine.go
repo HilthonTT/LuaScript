@@ -3,6 +3,7 @@ package typecheck
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
 )
@@ -59,8 +60,8 @@ func (c *checker) refineAt(cond ast.Expression, positive bool, depth int) refine
 			return c.refineAt(n.Operand, !positive, depth+1)
 		}
 
-	case *ast.Identifier:
-		return c.refineTruthiness(n.Name, positive)
+	case *ast.Identifier, *ast.IndexExpression:
+		return c.refineTruthiness(cond, positive)
 
 	case *ast.BinaryExpression:
 		return c.refineBinary(n, positive, depth)
@@ -68,36 +69,29 @@ func (c *checker) refineAt(cond ast.Expression, positive bool, depth int) refine
 	return nil
 }
 
-func (c *checker) refineTruthiness(name string, positive bool) refinement {
-	t, ok := c.env.lookup(name)
-	if !ok || t == nil {
-		return nil
-	}
-	if positive {
-		nt := removeKind(t, KindNil)
-		if Same(nt, t) {
-			return nil
+func (c *checker) refineTruthiness(e ast.Expression, positive bool) refinement {
+	return c.narrowed(e, func(t *Type) *Type {
+		if positive {
+			return removeKind(t, KindNil)
 		}
-		return refinement{name: nt}
-	}
-	falsy := keepKinds(t, KindNil, KindBoolean)
-	if falsy.Kind == KindNever || Same(falsy, t) {
-		return nil
-	}
-	return refinement{name: falsy}
+		if falsy := keepKinds(t, KindNil, KindBoolean); falsy.Kind != KindNever {
+			return falsy
+		}
+		return t
+	})
 }
 
 func (c *checker) refineBinary(n *ast.BinaryExpression, positive bool, depth int) refinement {
 	switch n.Op {
 	case "and":
 		if positive {
-			return mergeRefine(c.refineAt(n.Left, true, depth+1), c.refineAt(n.Right, true, depth+1))
+			return c.refineBoth(n, true, depth)
 		}
 		return nil
 
 	case "or":
 		if !positive {
-			return mergeRefine(c.refineAt(n.Left, false, depth+1), c.refineAt(n.Right, false, depth+1))
+			return c.refineBoth(n, false, depth)
 		}
 		return nil
 
@@ -108,22 +102,31 @@ func (c *checker) refineBinary(n *ast.BinaryExpression, positive bool, depth int
 	return nil
 }
 
+func (c *checker) refineBoth(n *ast.BinaryExpression, positive bool, depth int) refinement {
+	left := c.refineAt(n.Left, positive, depth+1)
+	c.env.push()
+	c.applyRefinement(left)
+	right := c.refineAt(n.Right, positive, depth+1)
+	c.env.pop()
+	return mergeRefine(left, right)
+}
+
 func (c *checker) refineEquality(a, b ast.Expression, eq bool) refinement {
 	for range 2 { // either operand may be the one that is tested
-		if name, guard, ok := typeGuardTarget(a); ok && c.builtinInScope(guard) {
+		if target, guard, ok := typeGuardTarget(a); ok && c.builtinInScope(guard) {
 			if lit, ok := stringLitValue(b); ok {
 				if k, ok := kindForTypeString(lit); ok {
-					return c.refineKind(name, k, eq)
+					return c.refineKind(target, k, eq)
 				}
 				return nil
 			}
 		}
-		if name, ok := identName(a); ok {
+		if _, ok := refKey(a); ok {
 			if isNilLiteral(b) {
-				return c.refineKind(name, KindNil, eq)
+				return c.refineKind(a, KindNil, eq)
 			}
 			if lit := c.staticLiteralType(b); lit != nil {
-				return c.refineLiteral(name, lit, eq)
+				return c.refineLiteral(a, lit, eq)
 			}
 		}
 		a, b = b, a
@@ -195,22 +198,26 @@ func removeLiteral(t, lit *Type) *Type {
 	return keepMembers(t, func(m *Type) bool { return !Same(m, lit) })
 }
 
-// narrowed is the refinement that gives name the type narrow makes of its current
-// one, or nil when that says nothing new.
-func (c *checker) narrowed(name string, narrow func(*Type) *Type) refinement {
-	t, ok := c.env.lookup(name)
-	if !ok || t == nil {
+// narrowed is the refinement that gives e the type narrow makes of its current
+// one, or nil when that says nothing new or e cannot be narrowed.
+func (c *checker) narrowed(e ast.Expression, narrow func(*Type) *Type) refinement {
+	key, ok := refKey(e)
+	if !ok {
+		return nil
+	}
+	t := c.refType(e)
+	if t == nil {
 		return nil
 	}
 	nt := narrow(t)
 	if Same(nt, t) {
 		return nil
 	}
-	return refinement{name: nt}
+	return refinement{key: nt}
 }
 
-func (c *checker) refineKind(name string, k Kind, eq bool) refinement {
-	return c.narrowed(name, func(t *Type) *Type {
+func (c *checker) refineKind(e ast.Expression, k Kind, eq bool) refinement {
+	return c.narrowed(e, func(t *Type) *Type {
 		if eq {
 			return narrowToKind(t, k)
 		}
@@ -218,8 +225,8 @@ func (c *checker) refineKind(name string, k Kind, eq bool) refinement {
 	})
 }
 
-func (c *checker) refineLiteral(name string, lit *Type, eq bool) refinement {
-	return c.narrowed(name, func(t *Type) *Type {
+func (c *checker) refineLiteral(e ast.Expression, lit *Type, eq bool) refinement {
+	return c.narrowed(e, func(t *Type) *Type {
 		if eq {
 			return narrowToLiteral(t, lit)
 		}
@@ -228,8 +235,12 @@ func (c *checker) refineLiteral(name string, lit *Type, eq bool) refinement {
 }
 
 func (c *checker) applyRefinement(r refinement) {
-	for name, t := range r {
-		c.env.defineRefined(name, t)
+	for key, t := range r {
+		if strings.Contains(key, pathSep) {
+			c.env.definePath(key, t)
+		} else {
+			c.env.defineRefined(key, t)
+		}
 	}
 }
 
@@ -321,17 +332,17 @@ func kindForTypeString(s string) (Kind, bool) {
 	return 0, false
 }
 
-func typeGuardTarget(e ast.Expression) (target, guardFn string, ok bool) {
+func typeGuardTarget(e ast.Expression) (target ast.Expression, guardFn string, ok bool) {
 	call, isCall := e.(*ast.CallExpression)
 	if !isCall || len(call.Args) != 1 {
-		return "", "", false
+		return nil, "", false
 	}
 	fn, isIdent := call.Func.(*ast.Identifier)
 	if !isIdent || (fn.Name != "type" && fn.Name != "typeof") {
-		return "", "", false
+		return nil, "", false
 	}
-	target, ok = identName(call.Args[0])
-	return target, fn.Name, ok
+	_, ok = refKey(call.Args[0])
+	return call.Args[0], fn.Name, ok
 }
 
 func identName(e ast.Expression) (string, bool) {

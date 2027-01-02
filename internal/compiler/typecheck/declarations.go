@@ -3,47 +3,49 @@ package typecheck
 import "github.com/hilthontt/luascript/v3/internal/compiler/ast"
 
 func (c *checker) preResolveAliases(stmts []ast.Statement) {
-	for _, s := range stmts {
-		if a, ok := s.(*ast.TypeAliasStatement); ok {
-			if len(a.TypeParams) > 0 {
-				c.env.generics[a.Name] = &genericAlias{params: a.TypeParams, target: a.Target}
-			} else {
-				c.env.aliases[a.Name] = neverT
-			}
-		}
-		if e, ok := s.(*ast.EnumStatement); ok && e.Name != nil {
-			c.env.aliases[e.Name.Name] = neverT
-		}
-		if st, ok := s.(*ast.StructStatement); ok && st.Name != nil {
-			if len(st.TypeParams) > 0 {
-				c.env.generics[st.Name.Name] = &genericAlias{
-					params: st.TypeParams,
-					target: structTableAST(st),
-				}
-			} else {
-				c.env.aliases[st.Name.Name] = neverT
-			}
-		}
+	var names []string
+	declare := func(name string, line int, resolve func() *Type) {
+		names = append(names, name)
+		c.declareType(name, line, resolve)
 	}
 	for _, s := range stmts {
-		if a, ok := s.(*ast.TypeAliasStatement); ok && len(a.TypeParams) == 0 {
-			c.env.aliases[a.Name] = c.resolveAST(a.Target)
-		}
-		if e, ok := s.(*ast.EnumStatement); ok && e.Name != nil {
-			c.recordEnum(e)
-			if e.IsTagged() {
-				t := NewTable(nil, &Indexer{Key: anyT, Value: anyT})
-				t.AliasName = e.Name.Name
-				c.env.aliases[e.Name.Name] = t
-			} else {
-				c.env.aliases[e.Name.Name] = classicEnumType(e)
+		switch n := s.(type) {
+		case *ast.TypeAliasStatement:
+			if len(n.TypeParams) > 0 {
+				c.env.generics[n.Name] = &genericAlias{params: n.TypeParams, target: n.Target}
+				break
 			}
+			declare(n.Name, n.Line(), func() *Type { return c.resolveAST(n.Target) })
+		case *ast.EnumStatement:
+			if n.Name == nil {
+				break
+			}
+			c.recordEnum(n)
+			declare(n.Name.Name, n.Line(), func() *Type { return enumType(n) })
+		case *ast.StructStatement:
+			if n.Name == nil {
+				break
+			}
+			if len(n.TypeParams) > 0 {
+				c.env.generics[n.Name.Name] = &genericAlias{params: n.TypeParams, target: structTableAST(n)}
+				break
+			}
+			declare(n.Name.Name, n.Line(), func() *Type { return c.structType(n) })
 		}
-		if st, ok := s.(*ast.StructStatement); ok && st.Name != nil && len(st.TypeParams) == 0 {
-			c.env.aliases[st.Name.Name] = c.structType(st)
-		}
+	}
+	for _, name := range names {
+		c.resolveDeclared(name)
 	}
 	c.resolveImplMembers(stmts)
+}
+
+func enumType(e *ast.EnumStatement) *Type {
+	if !e.IsTagged() {
+		return classicEnumType(e)
+	}
+	t := NewTable(nil, &Indexer{Key: anyT, Value: anyT})
+	t.AliasName = e.Name.Name
+	return t
 }
 
 func (c *checker) resolveImplMembers(stmts []ast.Statement) {
@@ -64,6 +66,10 @@ func (c *checker) resolveImplMembers(stmts []ast.Statement) {
 			c.implMembers[name][m.Name] = shape
 			if known && target != nil && target.Kind == KindTable && target.Table != nil {
 				target.Table.Fields = upsertField(target.Table.Fields, m.Name, shape)
+				if target.Table.methods == nil {
+					target.Table.methods = map[string]bool{}
+				}
+				target.Table.methods[m.Name] = true
 			}
 		}
 	}
@@ -171,7 +177,7 @@ func (c *checker) structConstructorType(s *ast.StructStatement) *Type {
 			Returns:    []*Type{instance},
 			TypeParams: ast.TypeParamNames(s.TypeParams),
 			TypeBounds: c.typeBounds(s.TypeParams),
-			Struct:     &StructCtor{Name: s.Name.Name, Shape: shape.Table},
+			Struct:     &StructCtor{Name: s.Name.Name, Shape: shape.Table, Members: c.implMembers[s.Name.Name]},
 		},
 	}
 }

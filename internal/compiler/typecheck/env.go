@@ -12,7 +12,11 @@ type env struct {
 
 	aliases map[string]*Type
 
+	params map[string]*Type
+
 	generics map[string]*genericAlias
+
+	hasPaths bool
 }
 
 type frame struct {
@@ -21,6 +25,10 @@ type frame struct {
 	refined map[string]bool
 
 	declared map[string]*Type
+
+	paths map[string]*Type
+
+	stale func(root string, fields []string) bool
 }
 
 func newEnv() *env {
@@ -46,6 +54,11 @@ func (e *env) define(name string, t *Type) {
 	f.bindings[name] = t
 	delete(f.refined, name)
 	delete(f.declared, name)
+	for key := range f.paths {
+		if root, _ := splitPath(key); root == name {
+			delete(f.paths, key)
+		}
+	}
 }
 
 func (e *env) defineRefined(name string, t *Type) {
@@ -125,6 +138,7 @@ func (e *env) visiblyRefined(name string) bool {
 
 func (e *env) dropRefinedInTop() {
 	f := e.top()
+	f.paths = nil
 	for name := range f.refined {
 		if d, ok := f.declared[name]; ok {
 			f.bindings[name] = d

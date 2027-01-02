@@ -231,12 +231,18 @@ func (c *checker) walkAssignStatement(s *ast.AssignStatement) {
 				c.errAssign(s.Line(), rhs[i], declared)
 			}
 			c.env.widenRefined(tgt.Name, widen(rhs[i]))
+			c.env.dropRoots(map[string]bool{tgt.Name: true})
 		case *ast.IndexExpression:
 			base := c.typeOfExpression(tgt.Object)
 			if base.Kind != KindTable && base.Kind != KindAny {
 				c.errf(s.Line(), "index-non-table",
 					"cannot index a value of type %q", base.String())
 			}
+			var value ast.Expression
+			if i < len(s.Values) {
+				value = s.Values[i]
+			}
+			c.fieldAssigned(tgt, value, rhs[i], expected[i])
 		}
 	}
 }
@@ -427,6 +433,9 @@ func (c *checker) walkFunctionBody(fe *ast.FunctionExpression, shape *FunctionSh
 
 	c.env.push()
 	defer c.env.pop()
+	c.env.top().stale = func(root string, fields []string) bool {
+		return c.assignedSomewhere[root] || containsAny(c.assignedFields, fields)
+	}
 	for _, name := range c.env.visiblyRefinedNames() {
 		if !c.assignedSomewhere[name] {
 			continue

@@ -117,7 +117,7 @@ func (c *checker) typeOfIndex(e *ast.IndexExpression) *Type {
 	}
 	if base.Kind == KindFunction && base.Fn != nil && base.Fn.Struct != nil {
 		if name, ok := staticIndexName(e); ok {
-			if t, found := c.implMembers[base.Fn.Struct.Name][name]; found {
+			if t, found := base.Fn.Struct.Members[name]; found {
 				return optionalResult(inOptionalChain, t)
 			}
 			c.errf(e.Line(), "missing-field",
@@ -134,6 +134,9 @@ func (c *checker) typeOfIndex(e *ast.IndexExpression) *Type {
 	if name, ok := staticIndexName(e); ok {
 		for _, f := range base.Table.Fields {
 			if f.Key == name {
+				if t := c.narrowedField(e); t != nil {
+					return optionalResult(inOptionalChain, t)
+				}
 				return optionalResult(inOptionalChain, f.Type)
 			}
 		}
@@ -201,7 +204,8 @@ func (c *checker) typeOfCall(call *ast.CallExpression) *Type {
 		c.checkNamedStructCall(call, fn.Struct)
 		return fn.Returns[0]
 	}
-	c.checkCallArgs(call.Line(), fn, args, c.valueCount(call.Args))
+	typeArgs := c.inferTypeArgs(call.Line(), fn, args)
+	c.checkCallArgs(call.Line(), fn, args, c.valueCount(call.Args), typeArgs)
 	c.lastCall = callReturns{call, len(fn.Returns)}
 	if t := c.requireModuleType(call); t != nil {
 		return t
@@ -209,10 +213,7 @@ func (c *checker) typeOfCall(call *ast.CallExpression) *Type {
 	if len(fn.Returns) == 0 {
 		return anyT
 	}
-	if len(fn.TypeParams) > 0 {
-		return c.instantiateCall(call.Line(), fn, args)[0]
-	}
-	return fn.Returns[0]
+	return substitute(fn.Returns[0], typeArgs)
 }
 
 func callableShape(t *Type) *FunctionShape {
@@ -291,7 +292,7 @@ func (c *checker) valueCount(list []ast.Expression) int {
 
 // checkCallArgs checks args, the types of the argument expressions, which
 // produce up to supplied values.
-func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type, supplied int) {
+func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type, supplied int, typeArgs map[string]*Type) {
 	required := 0
 	for i, p := range fn.Params {
 		if !assignable(nilT, p) {
@@ -316,7 +317,10 @@ func (c *checker) checkCallArgs(line int, fn *FunctionShape, args []*Type, suppl
 		if i < len(fn.Params) {
 			want = fn.Params[i]
 		}
-		if want != nil && !assignable(a, want) {
+		if want == nil || assignable(a, want) {
+			continue
+		}
+		if want = substitute(want, typeArgs); !assignable(a, want) {
 			c.errAssign(line, a, want)
 		}
 	}
@@ -383,11 +387,12 @@ func (c *checker) typeOfBinary(e *ast.BinaryExpression) *Type {
 		c.env.push()
 		c.applyRefinement(leftR)
 		right = c.typeOfExpression(e.Right)
+		rightR := c.refine(e.Right, positive)
 		c.env.pop()
 		c.chainMemo = chainRefinement{
 			node:     e,
 			positive: positive,
-			r:        mergeRefine(leftR, c.refine(e.Right, positive)),
+			r:        mergeRefine(leftR, rightR),
 		}
 	default:
 		right = c.typeOfExpression(e.Right)

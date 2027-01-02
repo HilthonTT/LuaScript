@@ -23,7 +23,7 @@ func (c *checker) resolveAST(n ast.TypeNode) *Type {
 		}
 		return anyT
 	case *ast.TypeName:
-		resolved := c.env.alias(t.Name)
+		resolved := c.lookupAlias(t.Name)
 		if resolved == neverT {
 			c.errf(n.Line(), "unknown-type", "unknown type %q", t.Name)
 		}
@@ -36,25 +36,28 @@ func (c *checker) resolveAST(n ast.TypeNode) *Type {
 	case *ast.TypeApplication:
 		return c.resolveTypeApplication(t)
 	case *ast.TypeOptional:
-		return Optional(c.resolveAST(t.Inner))
+		inner := c.resolveAST(t.Inner)
+		return c.combine(n.Line(), []*Type{inner}, func() *Type { return Optional(inner) })
 	case *ast.TypeIntersection:
 		members := make([]*Type, len(t.Members))
 		for i, m := range t.Members {
 			members[i] = c.resolveAST(m)
 		}
-		merged := Intersect(members...)
-		if merged == nil {
-			c.errf(n.Line(), "bad-intersection",
-				"only table types can be intersected with '&', got %q", t.String())
-			return anyT
-		}
-		return merged
+		return c.combine(n.Line(), members, func() *Type {
+			merged := Intersect(members...)
+			if merged == nil {
+				c.errf(n.Line(), "bad-intersection",
+					"only table types can be intersected with '&', got %q", t.String())
+				return anyT
+			}
+			return merged
+		})
 	case *ast.TypeUnion:
 		members := make([]*Type, len(t.Members))
 		for i, m := range t.Members {
 			members[i] = c.resolveAST(m)
 		}
-		return NewUnion(members...)
+		return c.combine(n.Line(), members, func() *Type { return NewUnion(members...) })
 	case *ast.TypeFunction:
 		params := make([]*Type, len(t.Params))
 		for i, p := range t.Params {

@@ -13,6 +13,7 @@ func Check(prog *ast.Program, opts Options) []TypeError {
 	c := &checker{
 		env:          newEnv(),
 		opts:         opts,
+		res:          resolver{declared: map[string]declaredType{}},
 		taggedEnums:  map[string][]string{},
 		classicEnums: map[string][]string{},
 		implMembers:  map[string]map[string]*Type{},
@@ -31,6 +32,7 @@ func Check(prog *ast.Program, opts Options) []TypeError {
 type checker struct {
 	env  *env
 	opts Options
+	res  resolver
 
 	errors []TypeError
 
@@ -50,6 +52,8 @@ type checker struct {
 
 	assignedSomewhere map[string]bool
 	upvalMutated      map[string]bool
+	assignedFields    map[string]bool
+	upvalFields       map[string]bool
 
 	chainMemo chainRefinement
 	lastCall  callReturns
@@ -62,18 +66,25 @@ func (c *checker) builtinInScope(name string) bool {
 	return ok && t == c.builtins[name]
 }
 
-// invalidateCallRefinements forgets what is known about the upvalues that the
-// function just called may have assigned to.
-func (c *checker) invalidateCallRefinements() { c.widenNames(c.upvalMutated) }
+// invalidateCallRefinements forgets what is known about the upvalues and the
+// fields that the function just called may have assigned to. Only the functions
+// of this file count: a field that none of them writes stays narrowed.
+func (c *checker) invalidateCallRefinements() {
+	c.widenNames(c.upvalMutated)
+	c.env.dropFields(c.upvalFields)
+}
 
 func (c *checker) widenLoopAssigned(b *ast.Block) {
-	assigned := map[string]bool{}
-	mutationScan{assigned, map[string]bool{}, nil}.block(b)
-	c.widenNames(assigned)
+	m := newMutationScan()
+	m.block(b)
+	c.widenNames(m.assigned)
+	c.env.dropFields(m.fields)
+	c.env.dropFields(c.upvalFields)
 }
 
 // widenNames resets refined names to their declared types.
 func (c *checker) widenNames(names map[string]bool) {
+	c.env.dropRoots(names)
 	for name := range names {
 		if !c.env.visiblyRefined(name) {
 			continue
