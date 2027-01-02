@@ -77,7 +77,7 @@ func (p *Parser) parseTypeAliasStatement() ast.Statement {
 	if !p.expectCur(token.Ident) {
 		return nil
 	}
-	name := p.curToken.Literal
+	name, namePos := p.curToken.Literal, ast.PosOf(p.curToken)
 	p.nextToken()
 
 	typeParams := p.optionalTypeParams()
@@ -96,6 +96,7 @@ func (p *Parser) parseTypeAliasStatement() ast.Statement {
 	return &ast.TypeAliasStatement{
 		BaseNode:   baseAt(tok),
 		Name:       name,
+		NamePos:    namePos,
 		TypeParams: typeParams,
 		Target:     target,
 	}
@@ -188,7 +189,7 @@ func (p *Parser) parseLocalStatement() ast.Statement {
 		if !p.expectCur(token.Ident) {
 			return nil
 		}
-		ln := ast.LocalName{Name: p.curToken.Literal}
+		ln := ast.LocalName{Name: p.curToken.Literal, Pos: ast.PosOf(p.curToken)}
 		p.nextToken()
 		if p.curTokenIs(token.Colon) {
 			p.nextToken()
@@ -234,7 +235,7 @@ func (p *Parser) parseLocalFunctionStatement(localTok token.Token) ast.Statement
 	if !p.expectCur(token.Ident) {
 		return nil
 	}
-	name := p.curToken.Literal
+	nameTok := p.curToken
 	p.nextToken()
 	body := p.parseFunctionBody(fnTok)
 	if body == nil {
@@ -242,7 +243,8 @@ func (p *Parser) parseLocalFunctionStatement(localTok token.Token) ast.Statement
 	}
 	return &ast.LocalFunctionStatement{
 		BaseNode: baseAt(localTok),
-		Name:     name,
+		Name:     nameTok.Literal,
+		NamePos:  ast.PosOf(nameTok),
 		Func:     body,
 	}
 }
@@ -258,6 +260,7 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 	p.nextToken()
 
 	var dotted []string
+	var members []ast.Pos
 	var method string
 	for p.curTokenIs(token.Dot) {
 		p.nextToken()
@@ -266,6 +269,7 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 			return nil
 		}
 		dotted = append(dotted, p.curToken.Literal)
+		members = append(members, ast.PosOf(p.curToken))
 		p.nextToken()
 	}
 	if p.curTokenIs(token.Colon) {
@@ -275,6 +279,7 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 			return nil
 		}
 		method = p.curToken.Literal
+		members = append(members, ast.PosOf(p.curToken))
 		p.nextToken()
 	}
 
@@ -287,6 +292,7 @@ func (p *Parser) parseFunctionDeclaration() ast.Statement {
 		Name:         name,
 		DottedFields: dotted,
 		MethodName:   method,
+		MemberPos:    members,
 		Func:         body,
 	}
 }

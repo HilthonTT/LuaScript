@@ -117,14 +117,15 @@ func (p *Parser) parseForStatement() ast.Statement {
 			"syntax: `for i = 1, 10 do ... end` (numeric) or `for k, v in pairs(t) do ... end` (generic)")
 		return nil
 	}
-	firstName := p.curToken.Literal
+	first := p.curToken
+	firstName := first.Literal
 	p.nextToken()
 
 	switch p.curToken.Type {
 	case token.Assign:
-		return p.parseNumericFor(tok, firstName)
+		return p.parseNumericFor(tok, first)
 	case token.Comma, token.In:
-		return p.parseGenericFor(tok, firstName)
+		return p.parseGenericFor(tok, first)
 	}
 	p.errorAt(p.curToken, errors.SyntaxError, "for",
 		fmt.Sprintf("expected '=', ',', or 'in' after `for %s`, got %s",
@@ -133,7 +134,8 @@ func (p *Parser) parseForStatement() ast.Statement {
 	return nil
 }
 
-func (p *Parser) parseNumericFor(tok token.Token, name string) ast.Statement {
+func (p *Parser) parseNumericFor(tok, nameTok token.Token) ast.Statement {
+	name := nameTok.Literal
 	p.nextToken()
 	start := p.parseExpression()
 	if !p.takeOr(token.Comma, "for",
@@ -165,6 +167,7 @@ func (p *Parser) parseNumericFor(tok token.Token, name string) ast.Statement {
 	return &ast.NumericForStatement{
 		BaseNode: baseAt(tok),
 		Name:     name,
+		NamePos:  ast.PosOf(nameTok),
 		Start:    start,
 		Limit:    limit,
 		Step:     step,
@@ -172,8 +175,9 @@ func (p *Parser) parseNumericFor(tok token.Token, name string) ast.Statement {
 	}
 }
 
-func (p *Parser) parseGenericFor(tok token.Token, firstName string) ast.Statement {
-	names := []string{firstName}
+func (p *Parser) parseGenericFor(tok, first token.Token) ast.Statement {
+	names := []string{first.Literal}
+	namePos := []ast.Pos{ast.PosOf(first)}
 	for p.curTokenIs(token.Comma) {
 		p.nextToken()
 		if !p.curTokenIs(token.Ident) {
@@ -183,6 +187,7 @@ func (p *Parser) parseGenericFor(tok token.Token, firstName string) ast.Statemen
 			return nil
 		}
 		names = append(names, p.curToken.Literal)
+		namePos = append(namePos, ast.PosOf(p.curToken))
 		p.nextToken()
 	}
 	if !p.takeOr(token.In, "for",
@@ -209,6 +214,7 @@ func (p *Parser) parseGenericFor(tok token.Token, firstName string) ast.Statemen
 	return &ast.GenericForStatement{
 		BaseNode: baseAt(tok),
 		Names:    names,
+		NamePos:  namePos,
 		Exprs:    exprs,
 		Body:     body,
 	}

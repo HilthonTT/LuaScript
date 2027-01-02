@@ -351,7 +351,7 @@ func (p *Parser) parseTypeParams() []ast.TypeParam {
 				"generic parameters are names: `<T>`, `<K, V>`, `<T: Comparable>`")
 			return nil
 		}
-		name := p.curToken.Literal
+		name, pos := p.curToken.Literal, ast.PosOf(p.curToken)
 		if seen[name] {
 			p.errorAt(p.curToken, errors.SyntaxError, "type",
 				"duplicate type parameter '"+name+"'",
@@ -361,7 +361,7 @@ func (p *Parser) parseTypeParams() []ast.TypeParam {
 		seen[name] = true
 		p.nextToken()
 
-		param := ast.TypeParam{Name: name}
+		param := ast.TypeParam{Name: name, Pos: pos}
 		if p.curTokenIs(token.Colon) {
 			p.nextToken()
 			param.Constraint = p.parseType()

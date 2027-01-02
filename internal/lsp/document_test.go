@@ -22,7 +22,7 @@ func TestDiagnoseSources(t *testing.T) {
 		{"local x = 1", "luascript-lint"},
 	} {
 		got := ""
-		newDocument(c.src).diagnose(func(d diagnostic) { got = d.Source })
+		newDocument(c.src).diagnose(nil, func(d diagnostic) { got = d.Source })
 		if got != c.source {
 			t.Errorf("%q: source %q, want %q", c.src, got, c.source)
 		}
@@ -52,7 +52,7 @@ func TestPartialSources(t *testing.T) {
 		s := &server{docs: map[string]*document{documentKey(testURI): d}}
 		p := &params{Position: d.position(len(d.text))}
 		p.TextDocument.URI = testURI
-		d.diagnose(func(diagnostic) {})
+		d.diagnose(nil, func(diagnostic) {})
 		s.hover(p)
 		s.completion(p)
 		s.documentSymbol(p)
@@ -95,22 +95,6 @@ func TestOffsetAndPosition(t *testing.T) {
 	} {
 		if got := d.offset(c.p); got != c.offset {
 			t.Errorf("offset(%v) = %d, want %d", c.p, got, c.offset)
-		}
-	}
-}
-
-func TestErrorPosition(t *testing.T) {
-	for _, c := range []struct {
-		msg       string
-		line, col int
-	}{
-		{"function: expected foo got bar at line 3, column 7.", 3, 7},
-		{"some error at line 5.", 5, 0},
-		{"no position", 1, 0},
-		{`unexpected "at line 9, column 9" at line 2, column 4.`, 2, 4},
-	} {
-		if line, col := errorPosition(c.msg); line != c.line || col != c.col {
-			t.Errorf("%q: %d:%d, want %d:%d", c.msg, line, col, c.line, c.col)
 		}
 	}
 }

@@ -1,26 +1,26 @@
 package lsp
 
 import (
-	"regexp"
-	"strconv"
-
+	"github.com/hilthontt/luascript/v3/internal/compiler"
 	"github.com/hilthontt/luascript/v3/internal/compiler/analyze"
 	"github.com/hilthontt/luascript/v3/internal/compiler/lexer"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 	"github.com/hilthontt/luascript/v3/internal/compiler/typecheck"
 )
 
-// diagnose reports the syntax error of the document or, if it parses, its type
+// diagnose reports the syntax errors of the document or, if it parses, its type
 // errors and analyzer findings.
-func (d *document) diagnose(report func(diagnostic)) {
+func (d *document) diagnose(mods *compiler.Modules, report func(diagnostic)) {
 	l := lexer.New(d.text)
-	program, perr := parser.New(l).ParseProgram()
-	if perr != nil {
-		report(diagnostic{d.span(errorPosition(perr.Error())), severityError, "syntax", "luascript", perr.Error()})
+	program, errs := parser.New(l).ParseRecovering()
+	for _, e := range errs {
+		report(diagnostic{d.span(e.Issue.Line, e.Issue.Column), severityError, "syntax", "luascript", e.Error()})
+	}
+	if len(errs) > 0 {
 		return
 	}
 	if l.ModeDirective != "nocheck" {
-		for _, e := range typecheck.Check(program, typecheck.Options{Strict: l.ModeDirective == "strict"}) {
+		for _, e := range typecheck.Check(program, typecheck.Options{Strict: l.ModeDirective == "strict", Require: mods.Types()}) {
 			report(diagnostic{d.span(e.Line, 0), severityError, e.Code, "luascript-types", e.Format()})
 		}
 	}
@@ -39,19 +39,4 @@ func severityOf(s analyze.Severity) int {
 		return severityWarning
 	}
 	return severityInformation
-}
-
-var errorPositionRe = regexp.MustCompile(`at line (\d+)(?:, column (\d+))?`)
-
-// errorPosition reads the position out of a syntax error. The parser puts it
-// after any source text that it quotes, so the last match is the real one.
-func errorPosition(msg string) (line, col int) {
-	all := errorPositionRe.FindAllStringSubmatch(msg, -1)
-	if all == nil {
-		return 1, 0
-	}
-	m := all[len(all)-1]
-	line, _ = strconv.Atoi(m[1])
-	col, _ = strconv.Atoi(m[2])
-	return max(line, 1), col
 }

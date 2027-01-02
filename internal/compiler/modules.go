@@ -54,6 +54,10 @@ func (m *Modules) require(deps *[]Dependency) func(name string) *typecheck.Type 
 	}
 }
 
+func (m *Modules) Types() func(name string) *typecheck.Type {
+	return m.require(new([]Dependency))
+}
+
 func (m *Modules) file(path string) *moduleFile {
 	if f, ok := m.files[path]; ok {
 		return f

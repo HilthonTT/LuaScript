@@ -17,7 +17,7 @@ func (p *Parser) parseInterfaceStatement() ast.Statement {
 			"syntax: "+interfaceSyntax)
 		return nil
 	}
-	name := p.curToken.Literal
+	name, pos := p.curToken.Literal, ast.PosOf(p.curToken)
 	p.nextToken()
 
 	typeParams := p.optionalTypeParams()
@@ -38,6 +38,7 @@ func (p *Parser) parseInterfaceStatement() ast.Statement {
 	return &ast.TypeAliasStatement{
 		BaseNode:    baseAt(ifaceTok),
 		Name:        name,
+		NamePos:     pos,
 		TypeParams:  typeParams,
 		Target:      target,
 		IsInterface: true,

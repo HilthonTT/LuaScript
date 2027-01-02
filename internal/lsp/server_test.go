@@ -184,7 +184,7 @@ func TestSession(t *testing.T) {
 	got = regexp.MustCompile(`"version":"[^"]+"`).ReplaceAllString(got, `"version":"V"`)
 	if want := `{"capabilities":{"textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},` +
 		`"completionProvider":{"triggerCharacters":[".",":"]},"hoverProvider":true,"documentSymbolProvider":true,` +
-		`"documentFormattingProvider":true},"serverInfo":{"name":"luascript-lsp","version":"V"}}`; got != want {
+		`"documentFormattingProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]}},"serverInfo":{"name":"luascript-lsp","version":"V"}}`; got != want {
 		t.Fatalf("initialize:\ngot  %s\nwant %s", got, want)
 	}
 	w.notify("initialized", `{}`)
@@ -253,18 +253,13 @@ func TestUnsupportedRequests(t *testing.T) {
 		"textDocument/codeLens",
 		"textDocument/colorPresentation",
 		"textDocument/declaration",
-		"textDocument/definition",
 		"textDocument/documentColor",
 		"textDocument/documentHighlight",
 		"textDocument/documentLink",
 		"textDocument/foldingRange",
 		"textDocument/implementation",
 		"textDocument/onTypeFormatting",
-		"textDocument/prepareRename",
 		"textDocument/rangeFormatting",
-		"textDocument/references",
-		"textDocument/rename",
-		"textDocument/signatureHelp",
 		"textDocument/typeDefinition",
 		"textDocument/willSaveWaitUntil",
 		"textDocument/prepareCallHierarchy",

@@ -854,7 +854,7 @@ end`)
 	if pat.Tag != "Point" {
 		t.Errorf("tag = %q, want Point", pat.Tag)
 	}
-	want := []ast.MatchFieldBind{{Field: "x", Bind: "px"}, {Field: "y", Bind: "py"}}
+	want := []ast.MatchFieldBind{{Field: "x", Bind: "px", Pos: ast.Pos{Line: 3, Column: 12}}, {Field: "y", Bind: "py", Pos: ast.Pos{Line: 3, Column: 20}}}
 	if len(pat.NamedBinds) != len(want) {
 		t.Fatalf("namedBinds = %v, want %v", pat.NamedBinds, want)
 	}

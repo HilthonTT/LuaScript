@@ -44,7 +44,7 @@ func (p *Parser) parseEnumStatement() *ast.EnumStatement {
 			return nil
 		}
 
-		name := p.curToken.Literal
+		name, pos := p.curToken.Literal, ast.PosOf(p.curToken)
 		if seen[name] {
 			p.errorAt(p.curToken, errors.SyntaxError, "enum",
 				fmt.Sprintf("duplicate variant '%s' in enum '%s'", name, stmt.Name.Name),
@@ -54,7 +54,7 @@ func (p *Parser) parseEnumStatement() *ast.EnumStatement {
 		seen[name] = true
 		p.nextToken()
 
-		variant := &ast.EnumVariantDef{Name: name}
+		variant := &ast.EnumVariantDef{Name: name, Pos: pos}
 		if p.curTokenIs(token.LParen) {
 			payload, ok := p.parseEnumVariantPayload(name)
 			if !ok {

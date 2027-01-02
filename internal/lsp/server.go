@@ -42,6 +42,11 @@ var handlers = map[string]func(*server, *params) any{
 	"textDocument/completion":     (*server).completion,
 	"textDocument/formatting":     (*server).formatting,
 	"textDocument/documentSymbol": (*server).documentSymbol,
+	"textDocument/definition":     (*server).definition,
+	"textDocument/references":     (*server).references,
+	"textDocument/prepareRename":  (*server).prepareRename,
+	"textDocument/rename":         (*server).rename,
+	"textDocument/signatureHelp":  (*server).signatureHelp,
 }
 
 // unsupported are the standard requests that answer null: the server does not
@@ -52,13 +57,13 @@ var unsupported = func() map[string]bool {
 		callHierarchy/incomingCalls callHierarchy/outgoingCalls codeLens/resolve
 		completionItem/resolve documentLink/resolve textDocument/codeAction
 		textDocument/codeLens textDocument/colorPresentation textDocument/declaration
-		textDocument/definition textDocument/documentColor textDocument/documentHighlight
+		 textDocument/documentColor textDocument/documentHighlight
 		textDocument/documentLink textDocument/foldingRange textDocument/implementation
 		textDocument/linkedEditingRange textDocument/moniker textDocument/onTypeFormatting
-		textDocument/prepareCallHierarchy textDocument/prepareRename
-		textDocument/rangeFormatting textDocument/references textDocument/rename
+		textDocument/prepareCallHierarchy
+		textDocument/rangeFormatting
 		textDocument/semanticTokens/full textDocument/semanticTokens/full/delta
-		textDocument/semanticTokens/range textDocument/signatureHelp
+		textDocument/semanticTokens/range
 		textDocument/typeDefinition textDocument/willSaveWaitUntil window/showDocument
 		workspace/codeLens/refresh workspace/executeCommand workspace/semanticTokens/refresh
 		workspace/symbol workspace/willCreateFiles workspace/willDeleteFiles
@@ -195,6 +200,10 @@ func (s *server) dispatch(m *message) (result any, err *rpcError) {
 				Hover:              true,
 				DocumentSymbol:     true,
 				DocumentFormatting: true,
+				Definition:         true,
+				References:         true,
+				Rename:             renameOptions{PrepareProvider: true},
+				SignatureHelp:      signatureHelpOptions{TriggerCharacters: []string{"(", ","}},
 			},
 			ServerInfo: serverInfo{"luascript-lsp", version.GetVersionString()},
 		}, nil
@@ -221,7 +230,11 @@ func (s *server) dispatch(m *message) (result any, err *rpcError) {
 	if p.TextDocument.URI == "" {
 		return nil, &rpcError{codeInvalidParams, "missing textDocument.uri"}
 	}
-	return h(s, &p), nil
+	result = h(s, &p)
+	if failed, ok := result.(*rpcError); ok {
+		return nil, failed
+	}
+	return result, nil
 }
 
 func (s *server) doc(p *params) *document { return s.docs[documentKey(p.TextDocument.URI)] }
@@ -251,6 +264,11 @@ func (s *server) didSave(p *params) any {
 			d.setText(*p.Text)
 		}
 		s.publish(d)
+		for _, other := range s.docs {
+			if other != d {
+				s.publish(other)
+			}
+		}
 	}
 	return nil
 }
@@ -272,7 +290,7 @@ func (s *server) publish(d *document) {
 				s.log.Error("panic in diagnostics", slog.Any("value", r), slog.String("stack", string(debug.Stack())))
 			}
 		}()
-		d.diagnose(func(x diagnostic) { diags = append(diags, x) })
+		d.diagnose(s.modules(d), func(x diagnostic) { diags = append(diags, x) })
 	}()
 	s.sendDiagnostics(publishDiagnosticsParams{d.uri, d.version, diags})
 }

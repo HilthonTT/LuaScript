@@ -54,7 +54,7 @@ func (p *Parser) parseStructStatement() ast.Statement {
 				"each field is `name: Type`, separated by ',' or ';'")
 			return nil
 		}
-		name := p.curToken.Literal
+		name, pos := p.curToken.Literal, ast.PosOf(p.curToken)
 		if seen[name] {
 			p.errorAt(p.curToken, errors.SyntaxError, "struct",
 				"duplicate field '"+name+"' in struct '"+stmt.Name.Name+"'",
@@ -74,7 +74,7 @@ func (p *Parser) parseStructStatement() ast.Statement {
 		if fieldType == nil {
 			return nil
 		}
-		stmt.Fields = append(stmt.Fields, ast.StructField{Name: name, Type: fieldType})
+		stmt.Fields = append(stmt.Fields, ast.StructField{Name: name, Pos: pos, Type: fieldType})
 
 		if p.curTokenIs(token.Comma) || p.curTokenIs(token.Semicolon) {
 			p.nextToken()

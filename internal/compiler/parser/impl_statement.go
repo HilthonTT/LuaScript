@@ -54,7 +54,7 @@ func (p *Parser) parseImplStatement() ast.Statement {
 				"syntax: "+implSyntax)
 			return nil
 		}
-		name := p.curToken.Literal
+		name, pos := p.curToken.Literal, ast.PosOf(p.curToken)
 		if seen[name] {
 			p.errorAt(p.curToken, errors.SyntaxError, "impl",
 				"duplicate member '"+name+"' in impl block for '"+stmt.Target.Name+"'",
@@ -68,7 +68,7 @@ func (p *Parser) parseImplStatement() ast.Statement {
 		if body == nil {
 			return nil
 		}
-		stmt.Members = append(stmt.Members, ast.ImplMember{Name: name, Func: body})
+		stmt.Members = append(stmt.Members, ast.ImplMember{Name: name, Pos: pos, Func: body})
 	}
 	p.nextToken()
 

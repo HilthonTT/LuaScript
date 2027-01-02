@@ -343,7 +343,7 @@ func (p *Parser) parseMethodCall(obj ast.Expression, optional bool) ast.Expressi
 			"")
 		return nil
 	}
-	method := p.curToken.Literal
+	method, methodPos := p.curToken.Literal, ast.PosOf(p.curToken)
 	p.nextToken()
 
 	args := []ast.Expression{}
@@ -372,11 +372,12 @@ func (p *Parser) parseMethodCall(obj ast.Expression, optional bool) ast.Expressi
 	}
 
 	return &ast.MethodCallExpression{
-		BaseNode: baseAt(tok),
-		Object:   obj,
-		Method:   method,
-		Args:     args,
-		Optional: optional,
+		BaseNode:  baseAt(tok),
+		Object:    obj,
+		Method:    method,
+		MethodPos: methodPos,
+		Args:      args,
+		Optional:  optional,
 	}
 }
 

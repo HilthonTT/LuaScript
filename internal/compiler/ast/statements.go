@@ -49,6 +49,7 @@ func (a *AssignStatement) String() string {
 
 type LocalName struct {
 	Name   string
+	Pos    Pos
 	Attrib string
 	Type   TypeNode
 }
@@ -85,8 +86,9 @@ func (ls *LocalStatement) String() string {
 
 type LocalFunctionStatement struct {
 	BaseNode
-	Name string
-	Func *FunctionExpression
+	Name    string
+	NamePos Pos
+	Func    *FunctionExpression
 }
 
 func (*LocalFunctionStatement) statementNode()          {}
@@ -101,6 +103,7 @@ type FunctionDeclaration struct {
 	Name         *Identifier
 	DottedFields []string
 	MethodName   string
+	MemberPos    []Pos
 	Func         *FunctionExpression
 }
 
@@ -199,11 +202,12 @@ func (r *RepeatStatement) String() string {
 
 type NumericForStatement struct {
 	BaseNode
-	Name  string
-	Start Expression
-	Limit Expression
-	Step  Expression
-	Body  *Block
+	Name    string
+	NamePos Pos
+	Start   Expression
+	Limit   Expression
+	Step    Expression
+	Body    *Block
 }
 
 func (*NumericForStatement) statementNode()         {}
@@ -230,9 +234,10 @@ func (f *NumericForStatement) String() string {
 
 type GenericForStatement struct {
 	BaseNode
-	Names []string
-	Exprs []Expression
-	Body  *Block
+	Names   []string
+	NamePos []Pos
+	Exprs   []Expression
+	Body    *Block
 }
 
 func (*GenericForStatement) statementNode()         {}
@@ -338,6 +343,7 @@ type EnumStatement struct {
 
 type EnumVariantDef struct {
 	Name    string
+	Pos     Pos
 	Payload []TypeNode
 }
 
@@ -389,6 +395,7 @@ func (ds *DeferStatement) String() string {
 
 type StructField struct {
 	Name string
+	Pos  Pos
 	Type TypeNode
 }
 
@@ -427,6 +434,7 @@ type DestructureBind struct {
 	Key     string
 	Index   int
 	Bind    string
+	Pos     Pos
 	Rest    bool
 	Default Expression
 	Type    TypeNode
@@ -482,6 +490,7 @@ func (ds *LocalDestructureStatement) String() string {
 
 type ImplMember struct {
 	Name string
+	Pos  Pos
 	Func *FunctionExpression
 }
 
@@ -556,15 +565,19 @@ const (
 type MatchFieldBind struct {
 	Field string
 	Bind  string
+	Pos   Pos
 }
 
 type MatchPattern struct {
 	Kind       MatchPatternKind
 	Values     []Expression
 	Bind       string
+	BindPos    Pos
 	Type       TypeNode
 	Tag        string
+	TagExpr    Expression
 	PosBinds   []string
+	PosBindPos []Pos
 	NamedBinds []MatchFieldBind
 }
 

@@ -243,10 +243,11 @@ func (ce *CallExpression) String() string {
 
 type MethodCallExpression struct {
 	BaseNode
-	Object   Expression
-	Method   string
-	Args     []Expression
-	Optional bool
+	Object    Expression
+	Method    string
+	MethodPos Pos
+	Args      []Expression
+	Optional  bool
 }
 
 func (*MethodCallExpression) expressionNode()         {}

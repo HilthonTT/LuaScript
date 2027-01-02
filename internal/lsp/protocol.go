@@ -17,11 +17,23 @@ type serverInfo struct {
 }
 
 type serverCapabilities struct {
-	TextDocumentSync   textDocumentSync  `json:"textDocumentSync"`
-	CompletionProvider completionOptions `json:"completionProvider"`
-	Hover              bool              `json:"hoverProvider"`
-	DocumentSymbol     bool              `json:"documentSymbolProvider"`
-	DocumentFormatting bool              `json:"documentFormattingProvider"`
+	TextDocumentSync   textDocumentSync     `json:"textDocumentSync"`
+	CompletionProvider completionOptions    `json:"completionProvider"`
+	Hover              bool                 `json:"hoverProvider"`
+	DocumentSymbol     bool                 `json:"documentSymbolProvider"`
+	DocumentFormatting bool                 `json:"documentFormattingProvider"`
+	Definition         bool                 `json:"definitionProvider"`
+	References         bool                 `json:"referencesProvider"`
+	Rename             renameOptions        `json:"renameProvider"`
+	SignatureHelp      signatureHelpOptions `json:"signatureHelpProvider"`
+}
+
+type renameOptions struct {
+	PrepareProvider bool `json:"prepareProvider"`
+}
+
+type signatureHelpOptions struct {
+	TriggerCharacters []string `json:"triggerCharacters"`
 }
 
 type textDocumentSync struct {
@@ -46,12 +58,16 @@ type params struct {
 		Version int32  `json:"version"`
 		Text    string `json:"text"` // didOpen
 	} `json:"textDocument"`
-	Position       position        `json:"position"`       // hover, completion
+	Position       position        `json:"position"`       // hover, completion, navigation
 	ContentChanges []contentChange `json:"contentChanges"` // didChange
 	Text           *string         `json:"text"`           // didSave
 	Options        struct {
 		TabSize uint32 `json:"tabSize"`
 	} `json:"options"` // formatting
+	Context struct {
+		IncludeDeclaration bool `json:"includeDeclaration"`
+	} `json:"context"`
+	NewName string `json:"newName"`
 }
 
 // contentChange replaces Range, or the whole document without one.
@@ -79,6 +95,28 @@ type location struct {
 type textEdit struct {
 	Range   textRange `json:"range"`
 	NewText string    `json:"newText"`
+}
+
+type workspaceEdit struct {
+	Changes map[string][]textEdit `json:"changes"`
+}
+
+type signatureHelp struct {
+	Signatures      []signatureInformation `json:"signatures"`
+	ActiveSignature int                    `json:"activeSignature"`
+	ActiveParameter int                    `json:"activeParameter"`
+}
+
+type signatureInformation struct {
+	Label         string                 `json:"label"`
+	Documentation *markupContent         `json:"documentation,omitempty"`
+	Parameters    []parameterInformation `json:"parameters"`
+
+	variadic bool
+}
+
+type parameterInformation struct {
+	Label [2]int `json:"label"`
 }
 
 type markupContent struct {

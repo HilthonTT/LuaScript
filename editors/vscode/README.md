@@ -1,7 +1,8 @@
 # LuaScript for VS Code
 
 Language support for [LuaScript](https://github.com/hilthontt/luascript) (`.lsc`):
-diagnostics, hover, completion, document symbols, and formatting — powered by the
+diagnostics, hover, completion, signature help, go to definition, find references,
+rename, document symbols, and formatting — powered by the
 `luascript lsp` language server (a Go binary that speaks JSON-RPC over stdio).
 
 ## Architecture

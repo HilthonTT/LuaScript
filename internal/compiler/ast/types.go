@@ -191,6 +191,7 @@ func (t *TypeTable) String() string {
 
 type TypeParam struct {
 	Name       string
+	Pos        Pos
 	Constraint TypeNode
 }
 
@@ -226,6 +227,7 @@ func FormatTypeParams(ps []TypeParam) string {
 type TypeAliasStatement struct {
 	BaseNode
 	Name        string
+	NamePos     Pos
 	TypeParams  []TypeParam
 	Target      TypeNode
 	IsInterface bool

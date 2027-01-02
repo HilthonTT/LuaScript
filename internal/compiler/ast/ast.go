@@ -10,6 +10,10 @@ type BaseNode struct {
 	Token token.Token
 }
 
+type Pos struct{ Line, Column int }
+
+func PosOf(tok token.Token) Pos { return Pos{tok.Line, tok.Column} }
+
 func (b *BaseNode) Line() int {
 	return b.Token.Line
 }

@@ -98,9 +98,9 @@ func (p *Parser) parseDestructureBind(isArray bool, position *int) (ast.Destruct
 				"a rest binding looks like `{ a, ...others }`")
 			return ast.DestructureBind{}, false
 		}
-		name := p.curToken.Literal
+		name, pos := p.curToken.Literal, ast.PosOf(p.curToken)
 		p.nextToken()
-		return ast.DestructureBind{Bind: name, Rest: true, Index: *position + 1}, true
+		return ast.DestructureBind{Bind: name, Pos: pos, Rest: true, Index: *position + 1}, true
 	}
 
 	if !p.curTokenIs(token.Ident) {
@@ -110,10 +110,10 @@ func (p *Parser) parseDestructureBind(isArray bool, position *int) (ast.Destruct
 		return ast.DestructureBind{}, false
 	}
 
-	name := p.curToken.Literal
+	name, pos := p.curToken.Literal, ast.PosOf(p.curToken)
 	p.nextToken()
 
-	bind := ast.DestructureBind{Bind: name}
+	bind := ast.DestructureBind{Bind: name, Pos: pos}
 	if isArray {
 		*position++
 		bind.Index = *position
@@ -127,7 +127,7 @@ func (p *Parser) parseDestructureBind(isArray bool, position *int) (ast.Destruct
 					"rename a field with `{ field = localName }`")
 				return ast.DestructureBind{}, false
 			}
-			bind.Bind = p.curToken.Literal
+			bind.Bind, bind.Pos = p.curToken.Literal, ast.PosOf(p.curToken)
 			p.nextToken()
 		}
 	}

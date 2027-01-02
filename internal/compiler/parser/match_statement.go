@@ -158,8 +158,7 @@ func (p *Parser) parseOnePattern() (ast.MatchPattern, bool) {
 	}
 
 	if p.curTokenIs(token.Ident) && p.peekTokenIs(token.Colon) {
-		name := p.curToken.Literal
-		return p.parseTypedPattern(name)
+		return p.parseTypedPattern(p.curToken.Literal)
 	}
 
 	expr := p.parseExpression()
@@ -170,6 +169,7 @@ func (p *Parser) parseOnePattern() (ast.MatchPattern, bool) {
 }
 
 func (p *Parser) parseTypedPattern(name string) (ast.MatchPattern, bool) {
+	pos := ast.PosOf(p.curToken)
 	p.nextToken()
 	p.nextToken()
 	ty := p.parseType()
@@ -184,7 +184,7 @@ func (p *Parser) parseTypedPattern(name string) (ast.MatchPattern, bool) {
 			"e.g. `n: number`, `s: string`, `p: Point`; use a guard for structural tests")
 		return ast.MatchPattern{}, false
 	}
-	return ast.MatchPattern{Kind: ast.MatchTyped, Bind: name, Type: ty}, true
+	return ast.MatchPattern{Kind: ast.MatchTyped, Bind: name, BindPos: pos, Type: ty}, true
 }
 
 func (p *Parser) classifyPattern(expr ast.Expression) ast.MatchPattern {
@@ -202,7 +202,7 @@ func (p *Parser) classifyPattern(expr ast.Expression) ast.MatchPattern {
 	if len(call.Args) == 1 {
 		if tc, ok := call.Args[0].(*ast.TableConstructor); ok {
 			if binders, ok := namedBinders(tc); ok && p.structNames[seg] {
-				return ast.MatchPattern{Kind: ast.MatchDestructureNamed, Tag: seg, NamedBinds: binders}
+				return ast.MatchPattern{Kind: ast.MatchDestructureNamed, Tag: seg, TagExpr: call.Func, NamedBinds: binders}
 			}
 			return valuePattern
 		}
@@ -213,14 +213,16 @@ func (p *Parser) classifyPattern(expr ast.Expression) ast.MatchPattern {
 	}
 
 	binders := make([]string, 0, len(call.Args))
+	positions := make([]ast.Pos, 0, len(call.Args))
 	for _, a := range call.Args {
 		id, ok := a.(*ast.Identifier)
 		if !ok {
 			return valuePattern
 		}
 		binders = append(binders, id.Name)
+		positions = append(positions, ast.PosOf(id.Token))
 	}
-	return ast.MatchPattern{Kind: ast.MatchDestructurePos, Tag: seg, PosBinds: binders}
+	return ast.MatchPattern{Kind: ast.MatchDestructurePos, Tag: seg, TagExpr: call.Func, PosBinds: binders, PosBindPos: positions}
 }
 
 func dottedTail(e ast.Expression) (string, bool) {
@@ -254,7 +256,7 @@ func namedBinders(tc *ast.TableConstructor) ([]ast.MatchFieldBind, bool) {
 		if !ok {
 			return nil, false
 		}
-		out = append(out, ast.MatchFieldBind{Field: key.Name, Bind: val.Name})
+		out = append(out, ast.MatchFieldBind{Field: key.Name, Bind: val.Name, Pos: ast.PosOf(val.Token)})
 	}
 	return out, true
 }
