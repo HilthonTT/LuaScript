@@ -35,6 +35,8 @@ All notable changes to LuaScript are documented here. The format follows
 - A coroutine that a script drops while it is suspended no longer stays in
   memory until the process ends. As in Lua, its pending `defer` calls and
   `<close>` handlers do not run.
+- Plugins cached by a build with another Go version are rebuilt. Loading one used
+  to crash the process after a Go upgrade.
 
 ## [3.2.0] - 2026-12-27
 

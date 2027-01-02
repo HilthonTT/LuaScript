@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -72,7 +73,7 @@ func buildPlugin(name string, s *spec) (string, error) {
 	if raceEnabled {
 		flavour = "-race"
 	}
-	dir := filepath.Join(pluginDir(), name+"-"+sourceHash(src)+flavour)
+	dir := filepath.Join(pluginDir(), name+"-"+sourceHash(runtime.Version()+"\n"+src)+flavour)
 	so := filepath.Join(dir, "plugin.so")
 	if _, err := os.Stat(so); err == nil {
 		return so, nil
@@ -110,6 +111,9 @@ func goCmd(dir string, args ...string) (string, error) {
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
+	if v := runtime.Version(); goMinor.MatchString(strings.TrimPrefix(v, "go")) {
+		cmd.Env = append(cmd.Env, "GOTOOLCHAIN="+v)
+	}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

@@ -3,8 +3,12 @@
 package plugin
 
 import (
+	"debug/buildinfo"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/hilthontt/luascript/v3/internal/vm"
@@ -71,6 +75,52 @@ func TestBuildAndCallPlugin(t *testing.T) {
 	}
 	if out := m.Fn(nil, []vm.Value{self, "abc"}); out[0] != "1bc" {
 		t.Fatalf("rep:Replace(\"abc\") = %#v, want \"1bc\"", out[0])
+	}
+}
+
+func TestPluginMatchesHostGoVersion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles a Go plugin; skipped under -short")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain not on PATH")
+	}
+	cache := t.TempDir()
+	t.Setenv("LUASCRIPT_PLUGIN_DIR", cache)
+
+	s := &spec{
+		Packages:  []pkg{{Name: "strings"}},
+		Functions: []function{{Pkg: "strings", Name: "ToTitle", As: "ToTitle"}},
+	}
+	src, err := generateSource(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flavour := ""
+	if raceEnabled {
+		flavour = "-race"
+	}
+	stale := filepath.Join(cache, "strutil-"+sourceHash("go1.0\n"+src)+flavour)
+	unversioned := filepath.Join(cache, "strutil-"+sourceHash(src)+flavour)
+	for _, dir := range []string{stale, unversioned} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.so"), []byte("built by another Go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	so, err := buildPlugin("strutil", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := buildinfo.ReadFile(so)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.GoVersion != runtime.Version() {
+		t.Errorf("plugin built with %s, host is %s", info.GoVersion, runtime.Version())
 	}
 }
 

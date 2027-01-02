@@ -435,7 +435,7 @@ re-exporting them as package-level vars, compiles it with
   the var, so `loadedPlugin.lookup` dereferences pointer-to-func before calling.
   Non-func pointers are left alone, keeping pointer-receiver methods reachable.
 - Artifacts live under
-  `os.UserCacheDir()/luascript/plugins/<name>-<sha256(source)[:16]>[-race]/`,
+  `os.UserCacheDir()/luascript/plugins/<name>-<sha256(go version + source)[:16]>[-race]/`,
   one directory per plugin (two `func main`s cannot share a package).
   `LUASCRIPT_PLUGIN_DIR` relocates it. An unchanged spec is a cache hit; only
   specs with non-stdlib imports run `go mod tidy`.
