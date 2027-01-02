@@ -396,6 +396,7 @@ func (p *Parser) parseFunctionExpression() ast.Expression {
 }
 
 func (p *Parser) parseFunctionBody(headerTok token.Token) *ast.FunctionExpression {
+	p.openFunctions++
 	typeParams := p.optionalTypeParams()
 	if p.error != nil {
 		return nil
@@ -433,6 +434,7 @@ func (p *Parser) parseFunctionBody(headerTok token.Token) *ast.FunctionExpressio
 	if !p.take(token.End) {
 		return nil
 	}
+	p.openFunctions--
 
 	return &ast.FunctionExpression{
 		BaseNode:    baseAt(headerTok),

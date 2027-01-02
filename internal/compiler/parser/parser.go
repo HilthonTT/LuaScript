@@ -44,6 +44,12 @@ type Parser struct {
 	// without recursing in the parser, so depth alone cannot bound them; the
 	// later passes walk the tree recursively and would overflow the Go stack.
 	exprHeight int
+
+	recovering bool
+	errors     []*errors.Error
+	consumed   int
+
+	openFunctions int
 }
 
 const maxParseDepth = 4000
@@ -125,14 +131,26 @@ func (p *Parser) parseBlock() *ast.Block {
 	defer p.leaveDepth()
 	defer func() { block.End = p.curToken.Line }()
 	for !p.endOfBlock() {
+		first, mark, loops, functions := p.curToken, p.consumed, p.loopDepth, p.openFunctions
+		var stmt ast.Statement
 		if p.curTokenIs(token.Return) {
 			block.Return = p.parseReturnStatement()
-			p.skipSemicolons()
-			break
+			if p.error == nil || !p.recovering {
+				p.skipSemicolons()
+				break
+			}
+			block.Return = nil
+		} else {
+			stmt = p.parseStatement()
 		}
-		stmt := p.parseStatement()
 		if p.error != nil {
-			return block
+			if !p.recovering {
+				return block
+			}
+			p.loopDepth = loops
+			p.resync(first, mark, opensBlock(first) || p.openFunctions > functions)
+			p.openFunctions = functions
+			continue
 		}
 		if stmt != nil {
 			block.Statements = append(block.Statements, stmt)
@@ -157,6 +175,7 @@ func (p *Parser) skipSemicolons() {
 }
 
 func (p *Parser) nextToken() {
+	p.consumed++
 	p.curToken = p.peekToken
 	if p.peek2 != nil {
 		p.peekToken = *p.peek2
