@@ -10,6 +10,7 @@ import (
 	"github.com/hilthontt/luascript/v3/internal/compiler"
 	"github.com/hilthontt/luascript/v3/internal/compiler/bytecode"
 	"github.com/hilthontt/luascript/v3/internal/compiler/debug"
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
@@ -40,7 +41,7 @@ func runProfile(argv []string) int {
 	}
 	chunks, err := compiler.CompileToInstructions(string(src), parser.NormalMode)
 	if err != nil {
-		return fail("luascript profile:", err)
+		return fail("luascript profile:", diag.InFile(err, path))
 	}
 	if len(chunks) > 0 {
 		chunks[0].SetSource(path)

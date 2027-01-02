@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 )
 
 func Check(prog *ast.Program) error {
@@ -16,20 +17,26 @@ func Check(prog *ast.Program) error {
 	if len(c.errors) == 0 {
 		return nil
 	}
-	return &Errors{Messages: c.errors}
+	return &Errors{c.errors}
 }
 
 type Errors struct {
-	Messages []string
+	list []diag.Issue
 }
 
+func (e *Errors) Issues() []diag.Issue { return e.list }
+
 func (e *Errors) Error() string {
-	return strings.Join(e.Messages, "\n")
+	lines := make([]string, len(e.list))
+	for i, is := range e.list {
+		lines[i] = fmt.Sprintf("%s at line %d.", is.Message, is.Line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 type checker struct {
 	scopes []map[string]string
-	errors []string
+	errors []diag.Issue
 }
 
 func (c *checker) pushScope() {
@@ -55,8 +62,8 @@ func (c *checker) attribOf(name string) (string, bool) {
 
 func (c *checker) checkTarget(name string, line int) {
 	if a, ok := c.attribOf(name); ok && a != "" {
-		c.errors = append(c.errors, fmt.Sprintf(
-			"cannot assign to %s variable '%s' at line %d.", a, name, line))
+		c.errors = append(c.errors, diag.Issue{
+			Line: line, Message: fmt.Sprintf("cannot assign to %s variable '%s'", a, name)})
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hilthontt/luascript/v3/internal/compiler/bccache"
 	"github.com/hilthontt/luascript/v3/internal/native/stdlib/testx"
 	"github.com/hilthontt/luascript/v3/internal/pkgmanager"
 	"github.com/hilthontt/luascript/v3/internal/vm"
@@ -186,13 +185,6 @@ func runFile(path string, opts Options, cov *vm.Coverage) (fr FileResult) {
 		fr.Err = err
 		return fr
 	}
-	main, err := bccache.CompileCached(string(src))
-	if err != nil {
-		fr.Err = err
-		return fr
-	}
-	main.SetSource(path)
-
 	v := vm.New()
 	v.SetCoverage(cov)
 	if abs, aerr := filepath.Abs(path); aerr == nil {
@@ -206,6 +198,11 @@ func runFile(path string, opts Options, cov *vm.Coverage) (fr FileResult) {
 	reg.ListOnly = opts.List
 	testx.Install(v, reg)
 
+	main, err := v.CompileFile(path, string(src))
+	if err != nil {
+		fr.Err = err
+		return fr
+	}
 	if runErr := v.Run(main); runErr != nil {
 		fr.Err = runErr
 	}

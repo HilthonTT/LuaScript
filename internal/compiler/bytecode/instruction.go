@@ -272,13 +272,17 @@ func (is *InstructionSet) Name() string { return is.name }
 const DefaultChunkName = "script"
 
 func (is *InstructionSet) Source() string {
-	if is.source == "" {
+	return SourceName(is.source)
+}
+
+func SourceName(chunkName string) string {
+	if chunkName == "" {
 		return DefaultChunkName
 	}
-	if c := is.source[0]; c == '=' || c == '@' {
-		return is.source[1:]
+	if c := chunkName[0]; c == '=' || c == '@' {
+		return chunkName[1:]
 	}
-	return is.source
+	return chunkName
 }
 
 func (is *InstructionSet) SetSource(name string) {

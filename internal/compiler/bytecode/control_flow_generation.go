@@ -1,7 +1,6 @@
 package bytecode
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -202,9 +201,8 @@ func (g *Generator) checkRepeatContinueLocals(is *InstructionSet, frame *loopFra
 		}
 	}
 	report := func(name string) {
-		g.errs = append(g.errs, fmt.Errorf(
-			"line %d: local '%s' is used in the repeat...until condition but a 'continue' can skip its declaration",
-			line, name))
+		g.errorf(line,
+			"local '%s' is used in the repeat...until condition but a 'continue' can skip its declaration", name)
 	}
 	for _, ins := range is.Instructions[condStart:is.count] {
 		if ins.Opcode == GetLocal || ins.Opcode == SetLocal {
@@ -283,8 +281,7 @@ func patchForwardGoto(p pendingGoto, lbl labelInfo) {
 func (g *Generator) checkGotoLocals(p pendingGoto) {
 	for _, b := range g.current.locals.innermost()[p.bindings:] {
 		if !strings.HasPrefix(b.Name, "(") {
-			g.errs = append(g.errs, fmt.Errorf(
-				"line %d: 'goto %s' jumps into the scope of local '%s'", p.line, p.label, b.Name))
+			g.errorf(p.line, "'goto %s' jumps into the scope of local '%s'", p.label, b.Name)
 			return
 		}
 	}
@@ -296,7 +293,6 @@ func (g *Generator) checkGotoTryRegions(label string, line int, gotoRegions, lab
 	}
 	// Labels are block-scoped, so a label inside a try block is invisible
 	// from outside it; leaving one is the only way the regions can differ.
-	g.errs = append(g.errs, fmt.Errorf(
-		"line %d: 'goto %s' jumps out of a 'try' block — use 'break', 'return', or restructure the control flow",
-		line, label))
+	g.errorf(line,
+		"'goto %s' jumps out of a 'try' block — use 'break', 'return', or restructure the control flow", label)
 }

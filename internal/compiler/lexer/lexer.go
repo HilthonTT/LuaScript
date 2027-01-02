@@ -21,14 +21,14 @@ type Lexer struct {
 }
 
 func New(input string) *Lexer {
-	return NewAt(strings.TrimPrefix(input, byteOrderMark), 1)
+	return NewAt(strings.TrimPrefix(input, byteOrderMark), 1, 1)
 }
 
 const byteOrderMark = "\xEF\xBB\xBF"
 
-// NewAt lexes a fragment of a larger source that starts on the given line.
-func NewAt(input string, line int) *Lexer {
-	l := &Lexer{input: input, line: line}
+// NewAt lexes a fragment of a larger source that starts at the given position.
+func NewAt(input string, line, column int) *Lexer {
+	l := &Lexer{input: input, line: line, column: column - 1}
 	l.readChar()
 	return l
 }

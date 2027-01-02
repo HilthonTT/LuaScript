@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 )
 
 type funcCtx struct {
@@ -155,9 +156,22 @@ func (g *Generator) Err() error {
 	return g.errs[0]
 }
 
+type Error struct {
+	Line    int
+	Message string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Message) }
+
+func (e *Error) Issues() []diag.Issue { return []diag.Issue{{Line: e.Line, Message: e.Message}} }
+
+func (g *Generator) errorf(line int, format string, args ...any) {
+	g.errs = append(g.errs, &Error{line, fmt.Sprintf(format, args...)})
+}
+
 func (g *Generator) checkPendingGotos(ctx *funcCtx) {
 	for _, p := range ctx.pendingGotos {
-		g.errs = append(g.errs, fmt.Errorf("line %d: no visible label '%s' for goto", p.line, p.label))
+		g.errorf(p.line, "no visible label '%s' for goto", p.label)
 	}
 	ctx.pendingGotos = nil
 }

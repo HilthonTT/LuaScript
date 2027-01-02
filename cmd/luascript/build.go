@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler"
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 	"github.com/hilthontt/luascript/v3/internal/version"
 	"github.com/hilthontt/luascript/v3/internal/vm"
@@ -140,7 +141,7 @@ func runBuild(argv []string) int {
 	}
 
 	if _, err := compiler.CompileToInstructions(string(src), parser.NormalMode); err != nil {
-		return fail("build: parse:", err)
+		return fail("build:", diag.InFile(err, scriptPath))
 	}
 
 	exe, err := os.Executable()

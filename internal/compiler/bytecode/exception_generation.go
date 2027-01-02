@@ -1,7 +1,6 @@
 package bytecode
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
@@ -75,7 +74,7 @@ func (g *Generator) compileLabel(s *ast.LabelStatement, endsBlock bool) {
 	}
 	depth := len(g.current.labelScopes) - 1
 	if prev, ok := g.findLabel(s.Name); ok {
-		g.errs = append(g.errs, fmt.Errorf("line %d: label '%s' already defined on line %d", s.Line(), s.Name, prev.source))
+		g.errorf(s.Line(), "label '%s' already defined on line %d", s.Name, prev.source)
 	}
 	g.current.labelScopes[depth][s.Name] = lbl
 	keep := g.current.pendingGotos[:0]

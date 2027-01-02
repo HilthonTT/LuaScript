@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 	"github.com/hilthontt/luascript/v3/internal/compiler/lexer"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser/errors"
 	"github.com/hilthontt/luascript/v3/internal/compiler/token"
@@ -251,6 +252,7 @@ func (p *Parser) errorAt(tok token.Token, category int, construct, msg, hint str
 		b.WriteString(": ")
 	}
 	b.WriteString(msg)
+	bare := b.String()
 	if tok.Column > 0 {
 		fmt.Fprintf(&b, " at line %d, column %d.", tok.Line, tok.Column)
 	} else {
@@ -260,7 +262,11 @@ func (p *Parser) errorAt(tok token.Token, category int, construct, msg, hint str
 		b.WriteString("\n       hint: ")
 		b.WriteString(hint)
 	}
+	if hint != "" {
+		bare += "\n       hint: " + hint
+	}
 	p.error = errors.InitError(b.String(), category)
+	p.error.Issue = diag.Issue{Line: tok.Line, Column: tok.Column, Message: bare}
 }
 
 func describeToken(t token.Token) string {

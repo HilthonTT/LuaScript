@@ -3,6 +3,7 @@ package parser
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hilthontt/luascript/v3/internal/compiler/ast"
 	"github.com/hilthontt/luascript/v3/internal/compiler/lexer"
@@ -133,9 +134,11 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 		text   string
 		isExpr bool
 		line   int
+		column int
 	}
 
 	var parts []part
+	located, line, column := 0, tok.Line, tok.Column+1
 	s := raw
 
 	for len(s) > 0 {
@@ -178,8 +181,16 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 			p.error = errors.NewTypeParsingError(raw, "InterpolatedString", tok.Line)
 			return &ast.StringLiteral{BaseNode: baseAt(tok), Value: raw}
 		}
-		line := tok.Line + strings.Count(raw[:len(raw)-len(s)], "\n")
-		parts = append(parts, part{text: s[:end], isExpr: true, line: line})
+		here := len(raw) - len(s)
+		before := raw[located:here]
+		if n := strings.Count(before, "\n"); n > 0 {
+			line += n
+			column = 1
+			before = before[strings.LastIndexByte(before, '\n')+1:]
+		}
+		column += utf8.RuneCountInString(before)
+		located = here
+		parts = append(parts, part{text: s[:end], isExpr: true, line: line, column: column})
 		s = s[end+1:]
 	}
 
@@ -189,7 +200,7 @@ func (p *Parser) buildInterpolation(tok token.Token, raw string) ast.Expression 
 		var expr ast.Expression
 		partHeight := 1
 		if pt.isExpr {
-			sub := New(lexer.NewAt(pt.text, pt.line))
+			sub := New(lexer.NewAt(pt.text, pt.line, pt.column))
 			sub.structNames, sub.enumVariants = p.structNames, p.enumVariants
 			sub.nextToken()
 			sub.nextToken()

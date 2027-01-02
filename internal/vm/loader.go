@@ -8,6 +8,8 @@ import (
 
 	"github.com/hilthontt/luascript/v3/internal/compiler"
 	"github.com/hilthontt/luascript/v3/internal/compiler/bccache"
+	"github.com/hilthontt/luascript/v3/internal/compiler/bytecode"
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 )
 
@@ -108,11 +110,10 @@ func builtinRequire(v *VM, args []Value) []Value {
 	if err != nil {
 		panic(Errorf("cannot open '%s': %s", fpath, err.Error()))
 	}
-	main, cerr := bccache.CompileCached(string(src))
+	main, cerr := v.CompileFile(fpath, string(src))
 	if cerr != nil {
 		panic(Errorf("error loading module '%s' from file '%s':\n\t%s", name, fpath, cerr.Error()))
 	}
-	main.SetSource(fpath)
 	v.coverage.addFile(fpath, main)
 	cl := &Closure{Proto: main}
 	results := v.CallValue(cl, []Value{name, fpath}, 1)
@@ -152,6 +153,15 @@ func searchpath(name, path, sep, rep string) (string, string) {
 	return "", tried.String()
 }
 
+func (v *VM) CompileFile(path, src string) (*bytecode.InstructionSet, error) {
+	main, err := bccache.CompileCached(src)
+	if err != nil {
+		return nil, diag.InFile(err, path)
+	}
+	main.SetSource(path)
+	return main, nil
+}
+
 func builtinSearchpath(_ *VM, args []Value) []Value {
 	name := StringArg("searchpath", 1, args)
 	path := StringArg("searchpath", 2, args)
@@ -176,11 +186,10 @@ func builtinLoadfile(v *VM, args []Value) []Value {
 	if err != nil {
 		return []Value{nil, err.Error()}
 	}
-	main, cerr := bccache.CompileCached(string(src))
+	main, cerr := v.CompileFile(fname, string(src))
 	if cerr != nil {
 		return []Value{nil, cerr.Error()}
 	}
-	main.SetSource(fname)
 	v.coverage.addFile(fname, main)
 	return []Value{&Closure{Proto: main}}
 }
@@ -217,15 +226,15 @@ func builtinLoad(_ *VM, args []Value) []Value {
 	if !ok {
 		return []Value{nil, "load: only string chunks are supported in this VM"}
 	}
-	chunks, cerr := compiler.CompileToInstructions(src, parser.NormalMode)
-	if cerr != nil {
-		return []Value{nil, cerr.Error()}
-	}
 	chunkname := chunkExcerpt(src)
 	if len(args) >= 2 {
 		if s, isStr := args[1].(string); isStr {
 			chunkname = s
 		}
+	}
+	chunks, cerr := compiler.CompileToInstructions(src, parser.NormalMode)
+	if cerr != nil {
+		return []Value{nil, diag.InFile(cerr, bytecode.SourceName(chunkname)).Error()}
 	}
 	chunks[0].SetSource(chunkname)
 	return []Value{&Closure{Proto: chunks[0]}}

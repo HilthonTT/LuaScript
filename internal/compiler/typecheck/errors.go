@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 )
 
 type TypeError struct {
@@ -20,15 +22,18 @@ type TypeError struct {
 }
 
 func (e *TypeError) Format() string {
-	if e.Got != nil && e.Want != nil && e.Field != "" {
-		return fmt.Sprintf("Type %s could not be converted into %s in field %q at line %d",
-			quoteType(e.Got), quoteType(e.Want), e.Field, e.Line)
+	return fmt.Sprintf("%s at line %d", e.Text(), e.Line)
+}
+
+func (e *TypeError) Text() string {
+	if e.Got == nil || e.Want == nil {
+		return e.Message
 	}
-	if e.Got != nil && e.Want != nil {
-		return fmt.Sprintf("Type %s could not be converted into %s at line %d",
-			quoteType(e.Got), quoteType(e.Want), e.Line)
+	text := fmt.Sprintf("Type %s could not be converted into %s", quoteType(e.Got), quoteType(e.Want))
+	if e.Field != "" {
+		text += fmt.Sprintf(" in field %q", e.Field)
 	}
-	return fmt.Sprintf("%s at line %d", e.Message, e.Line)
+	return text
 }
 
 func quoteType(t *Type) string {
@@ -41,6 +46,14 @@ func quoteType(t *Type) string {
 
 type TypeErrors struct {
 	Errors []TypeError
+}
+
+func (te *TypeErrors) Issues() []diag.Issue {
+	issues := make([]diag.Issue, len(te.Errors))
+	for i, e := range te.Errors {
+		issues[i] = diag.Issue{Line: e.Line, Message: e.Text()}
+	}
+	return issues
 }
 
 func (te *TypeErrors) Error() string {

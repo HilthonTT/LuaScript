@@ -11,8 +11,8 @@ import (
 
 	"github.com/chzyer/readline"
 	"github.com/hilthontt/luascript/v3/internal/compiler"
-	"github.com/hilthontt/luascript/v3/internal/compiler/bccache"
 	"github.com/hilthontt/luascript/v3/internal/compiler/bytecode"
+	"github.com/hilthontt/luascript/v3/internal/compiler/diag"
 	"github.com/hilthontt/luascript/v3/internal/compiler/parser"
 	parserrors "github.com/hilthontt/luascript/v3/internal/compiler/parser/errors"
 	"github.com/hilthontt/luascript/v3/internal/compiler/typecheck"
@@ -99,16 +99,15 @@ func (r *REPL) ExecFileVM(path string) (*vm.VM, error) {
 	if err != nil {
 		return nil, err
 	}
-	main, err := bccache.CompileCached(string(src))
-	if err != nil {
-		return nil, err
-	}
-	main.SetSource(path)
 	v := vm.New()
 	if abs, aerr := filepath.Abs(path); aerr == nil {
 		v.AddScriptDir(filepath.Dir(abs))
 	}
 	r.runPostInits(v)
+	main, err := v.CompileFile(path, string(src))
+	if err != nil {
+		return nil, err
+	}
 	return v, v.Run(main)
 }
 
@@ -378,7 +377,7 @@ func (r *REPL) DisassembleFile(path string) {
 	}
 	chunks, err := compiler.CompileToInstructions(string(src), parser.NormalMode)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "luascript:", err)
+		fmt.Fprintln(os.Stderr, "luascript:", diag.InFile(err, path))
 		os.Exit(1)
 	}
 
