@@ -381,10 +381,16 @@ func (v *VM) dispatch(f *CallFrame, ins *bytecode.Instruction) {
 		v.push(!IsTruthy(v.pop()))
 
 	case bytecode.Jump:
+		if int(ins.A) < f.IP {
+			v.checkInterrupt()
+		}
 		f.IP = int(ins.A)
 	case bytecode.JumpIfFalse:
 		x := v.pop()
 		if !IsTruthy(x) {
+			if int(ins.A) < f.IP {
+				v.checkInterrupt()
+			}
 			f.IP = int(ins.A)
 		}
 	case bytecode.JumpIfTrue:

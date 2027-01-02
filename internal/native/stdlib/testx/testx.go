@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hilthontt/luascript/v3/internal/native"
@@ -52,11 +53,13 @@ type Registry struct {
 	FailFast bool
 	ListOnly bool
 	OnResult func(Result)
+	Timeout  time.Duration
 
 	Results []Result
 
 	scopes  []*scope
 	aborted bool
+	guard   watchdog
 }
 
 func NewRegistry() *Registry { return &Registry{} }
@@ -227,6 +230,8 @@ func (r *Registry) run(v *vm.VM, name string, fn vm.Value, skip bool) {
 
 	res := Result{Name: full, Status: StatusPass}
 	start := time.Now()
+	r.Watch(v, "test")
+	defer r.Watch(v, "file")
 
 	setupOK := true
 	for _, hook := range r.hooks(true) {
@@ -242,6 +247,7 @@ func (r *Registry) run(v *vm.VM, name string, fn vm.Value, skip bool) {
 		}
 	}
 
+	r.Watch(v, "after_each")
 	for _, hook := range r.hooks(false) {
 		if _, errVal, stack, failed := v.SafeCallTrace(hook, nil); failed && res.Status != StatusFail {
 			res.fail(v, "after_each: ", errVal, stack)
@@ -282,5 +288,43 @@ func (r *Registry) record(res Result) {
 	}
 	if r.FailFast && res.Status == StatusFail {
 		r.aborted = true
+	}
+}
+
+type watchdog struct {
+	mu    sync.Mutex
+	round int
+	timer *time.Timer
+}
+
+func (r *Registry) Watch(v *vm.VM, what string) {
+	if r.Timeout <= 0 {
+		return
+	}
+	g := &r.guard
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.stop(v)
+	round := g.round
+	g.timer = time.AfterFunc(r.Timeout, func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.round == round {
+			v.Interrupt(fmt.Sprintf("%s timed out after %s", what, r.Timeout))
+		}
+	})
+}
+
+func (r *Registry) Unwatch(v *vm.VM) {
+	r.guard.mu.Lock()
+	defer r.guard.mu.Unlock()
+	r.guard.stop(v)
+}
+
+func (g *watchdog) stop(v *vm.VM) {
+	g.round++
+	if g.timer != nil {
+		g.timer.Stop()
+		v.ClearInterrupt()
 	}
 }

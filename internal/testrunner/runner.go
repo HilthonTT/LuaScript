@@ -26,6 +26,7 @@ type Options struct {
 	Color           bool
 	Cover           bool
 	CoverProfile    string
+	Timeout         time.Duration
 	Out             io.Writer
 	RegisterNatives func(*vm.VM)
 }
@@ -196,6 +197,7 @@ func runFile(path string, opts Options, cov *vm.Coverage) (fr FileResult) {
 	reg.Filter = opts.Filter
 	reg.FailFast = opts.FailFast
 	reg.ListOnly = opts.List
+	reg.Timeout = opts.Timeout
 	testx.Install(v, reg)
 
 	main, err := v.CompileFile(path, string(src))
@@ -203,9 +205,11 @@ func runFile(path string, opts Options, cov *vm.Coverage) (fr FileResult) {
 		fr.Err = err
 		return fr
 	}
+	reg.Watch(v, "file")
 	if runErr := v.Run(main); runErr != nil {
 		fr.Err = runErr
 	}
+	reg.Unwatch(v)
 	fr.Results = reg.Results
 	fr.Aborted = reg.Aborted()
 	return fr

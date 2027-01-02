@@ -2,10 +2,12 @@ package repl
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 
@@ -77,7 +79,7 @@ func (r *REPL) Start() {
 	fmt.Fprint(r.out, Logo)
 	fmt.Fprintf(r.out, "  %sluascript REPL %s%s — a Lua-flavored language on a stack VM\n",
 		colorBold, version.Version, colorReset)
-	fmt.Fprintf(r.out, "  %sType 'help' for commands · Ctrl+C cancels input · Ctrl+D exits%s\n\n",
+	fmt.Fprintf(r.out, "  %sType 'help' for commands · Ctrl+C cancels input or stops a script · Ctrl+D exits%s\n\n",
 		colorDim, colorReset)
 
 	r.runREPL()
@@ -87,13 +89,21 @@ func (r *REPL) Start() {
 // registered post-init hooks applied) and returns the first error instead
 // of exiting, so long-lived callers such as -watch can keep going.
 func (r *REPL) ExecFile(path string) error {
-	_, err := r.ExecFileVM(path)
+	return r.ExecFileContext(context.Background(), path)
+}
+
+func (r *REPL) ExecFileContext(ctx context.Context, path string) error {
+	_, err := r.execFile(ctx, path)
 	return err
 }
 
 // ExecFileVM is ExecFile but also returns the VM the script ran in (nil if
 // the script never started), so callers can inspect its state afterwards.
 func (r *REPL) ExecFileVM(path string) (*vm.VM, error) {
+	return r.execFile(context.Background(), path)
+}
+
+func (r *REPL) execFile(ctx context.Context, path string) (*vm.VM, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -107,7 +117,30 @@ func (r *REPL) ExecFileVM(path string) (*vm.VM, error) {
 	if err != nil {
 		return nil, err
 	}
-	return v, v.Run(main)
+	return v, v.RunContext(ctx, main)
+}
+
+func (r *REPL) interruptible(run func() error) error {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt)
+	restore := func() { signal.Stop(signals) }
+	defer restore()
+	return interruptOn(r.vm, signals, restore, run)
+}
+
+func interruptOn(v *vm.VM, signals <-chan os.Signal, restore func(), run func() error) error {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	go func() {
+		select {
+		case <-signals:
+			restore()
+			cancel(errors.New("interrupted"))
+		case <-ctx.Done():
+		}
+	}()
+	defer v.InterruptOn(ctx)()
+	return run()
 }
 
 func NewREPL(v *vm.VM, in io.Reader, out io.Writer) *REPL {
@@ -208,7 +241,11 @@ func (r *REPL) processInput(input string) {
 
 	if !looksLikeStatement(input) {
 		if chunks, err := r.engine.compile("return " + input); err == nil {
-			results, runErr := r.engine.runMainWithResults(chunks[0])
+			var results []vm.Value
+			runErr := r.interruptible(func() (err error) {
+				results, err = r.engine.runMainWithResults(chunks[0])
+				return err
+			})
 			if runErr != nil {
 				r.printError(runErr)
 				return
@@ -227,7 +264,7 @@ func (r *REPL) processInput(input string) {
 		return
 	}
 
-	if err := r.engine.runMain(chunks[0]); err != nil {
+	if err := r.interruptible(func() error { return r.engine.runMain(chunks[0]) }); err != nil {
 		r.printError(err)
 	}
 }
@@ -252,7 +289,7 @@ func (r *REPL) handleIncompleteInput(err error, src *strings.Builder) bool {
 
 		chunks, cerr := r.engine.compile(src.String())
 		if cerr == nil {
-			if runErr := r.engine.runMain(chunks[0]); runErr != nil {
+			if runErr := r.interruptible(func() error { return r.engine.runMain(chunks[0]) }); runErr != nil {
 				r.printError(runErr)
 			}
 			return true
@@ -345,7 +382,7 @@ func (r *REPL) printHelp() {
 	}
 
 	fmt.Fprintf(r.out, "\n%sKey bindings%s\n", colorBold, colorReset)
-	fmt.Fprintf(r.out, "  %s%-14s%s cancel current input\n", colorBold, "Ctrl+C", colorReset)
+	fmt.Fprintf(r.out, "  %s%-14s%s cancel current input, or stop a running script\n", colorBold, "Ctrl+C", colorReset)
 	fmt.Fprintf(r.out, "  %s%-14s%s exit the REPL\n", colorBold, "Ctrl+D", colorReset)
 	fmt.Fprintf(r.out, "  %s%-14s%s search history (readline)\n", colorBold, "Ctrl+R", colorReset)
 

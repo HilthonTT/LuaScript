@@ -26,6 +26,7 @@ Flags:
 	list := fs.Bool("list", false, "list the tests that would run without running them")
 	cover := fs.Bool("cover", false, "report line coverage of the modules the tests load")
 	coverProfile := fs.String("coverprofile", "", "write line coverage to this `file` in LCOV format (implies -cover)")
+	timeout := fs.Duration("timeout", 0, "fail a test that runs longer than this, e.g. 10s (0 = no limit)")
 	noColor := fs.Bool("no-color", false, "disable ANSI colour in the report")
 	if code, ok := parseFlags(fs, argv); !ok {
 		return code
@@ -39,6 +40,7 @@ Flags:
 		List:            *list,
 		Cover:           *cover,
 		CoverProfile:    *coverProfile,
+		Timeout:         *timeout,
 		Out:             os.Stdout,
 		RegisterNatives: registerAllNatives,
 	}

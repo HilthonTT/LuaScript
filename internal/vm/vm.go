@@ -31,9 +31,11 @@ type VM struct {
 
 	coverage *Coverage
 
-	modules *compiler.Modules
-
 	abandoned *abandonedCoroutines
+
+	interrupt interruption
+
+	modules *compiler.Modules
 }
 
 func New() *VM {
@@ -44,6 +46,7 @@ func New() *VM {
 		mode:       parser.NormalMode,
 		abandoned:  &abandonedCoroutines{},
 	}
+	v.interrupt.reset()
 	registerStdlib(v)
 	registerCoroutineLibrary(v)
 	registerLibraryModules(v)

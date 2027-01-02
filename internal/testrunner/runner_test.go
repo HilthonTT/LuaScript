@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hilthontt/luascript/v3/internal/native/stdlib/timex"
 	"github.com/hilthontt/luascript/v3/internal/testrunner"
 )
 
@@ -292,5 +294,31 @@ func TestReportIsPlainWithoutColor(t *testing.T) {
 	_, out := runIn(t, dir, nil)
 	if strings.Contains(out, "\033[") {
 		t.Errorf("report contains ANSI escapes with Color off:\n%q", out)
+	}
+}
+
+func TestTimeoutFailsOnlyTheSlowTest(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "slow_test.lsc", `
+		local t = require("test")
+		t.after_each(function() hooks = (hooks or 0) + 1 end)
+		t.test("hangs", function() while true do pcall(function() while true do end end) end end)
+		t.test("sleeps", function() require("time").sleep(60) end)
+		t.test("fine", function() t.assert_eq(hooks, 2) end)
+	`)
+	write(t, dir, "stuck_test.lsc", `while true do end`)
+
+	sum, out := runIn(t, dir, func(o *testrunner.Options) {
+		o.Timeout = 50 * time.Millisecond
+		o.RegisterNatives = timex.RegisterTimePreload
+	})
+
+	if sum.Passed != 1 || sum.Failed != 2 || sum.FileErrors != 1 {
+		t.Errorf("summary = %+v\n%s", sum, out)
+	}
+	for _, want := range []string{"slow_test.lsc:4: test timed out after 50ms", "file timed out after 50ms"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
 	}
 }

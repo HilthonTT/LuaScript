@@ -6,6 +6,7 @@ func (v *VM) callClosure(cl *Closure, args []Value, nresults int) {
 	if len(v.frames) >= maxCallDepth {
 		panic(LuaError("stack overflow"))
 	}
+	v.checkInterrupt()
 	base := len(v.Stack)
 	nparams := cl.Proto.NumParams
 	for i := range nparams {

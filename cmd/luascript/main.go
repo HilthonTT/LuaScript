@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -14,6 +15,8 @@ import (
 	"github.com/hilthontt/luascript/v3/internal/version"
 	"github.com/hilthontt/luascript/v3/internal/vm"
 )
+
+const timeoutGrace = time.Second
 
 func main() {
 	payload, ok, err := readEmbeddedPayload()
@@ -75,6 +78,7 @@ Flags:
 	bonsaiMsg := fs.String("bonsai-msg", "", "with -bonsai: attach a message next to the tree")
 	watch := fs.Bool("watch", false, "re-run file on every save")
 	timed := fs.Bool("time", false, "print execution time after the program finishes")
+	timeout := fs.Duration("timeout", 0, "stop the script after this long, e.g. 30s (0 = no limit)")
 	dis := fs.Bool("dis", false, "Disassemble a .lsc file")
 	gcPercent := fs.Int("gc-percent", 0, "set GOGC for the run (0 = leave default; negative disables GC)")
 	memLimit := fs.Int64("mem-limit", 0, "soft heap memory limit in bytes (0 = unlimited)")
@@ -99,6 +103,10 @@ Flags:
 		return 0
 	}
 
+	if *timeout > 0 && *watch {
+		fmt.Fprintln(os.Stderr, "luascript: --timeout and --watch are mutually exclusive")
+		return 2
+	}
 	if *timed && *watch {
 		fmt.Fprintln(os.Stderr, "luascript: --time and --watch are mutually exclusive")
 		return 2
@@ -130,6 +138,15 @@ Flags:
 	}
 
 	file := args[0]
+	ctx := context.Background()
+	if *timeout > 0 {
+		expired := fmt.Errorf("script timed out after %s", *timeout)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, *timeout, expired)
+		defer cancel()
+		killer := time.AfterFunc(*timeout+timeoutGrace, func() { os.Exit(fail("luascript:", expired)) })
+		defer killer.Stop()
+	}
 	switch {
 	case *dis:
 		r.DisassembleFile(file)
@@ -139,11 +156,11 @@ Flags:
 		}
 	case *timed:
 		start := time.Now()
-		err := r.ExecFile(file)
+		err := r.ExecFileContext(ctx, file)
 		fmt.Fprintf(os.Stdout, "Execution time: %v\n", time.Since(start))
 		return scriptExitCode(err, &tests)
 	default:
-		return scriptExitCode(r.ExecFile(file), &tests)
+		return scriptExitCode(r.ExecFileContext(ctx, file), &tests)
 	}
 	return 0
 }

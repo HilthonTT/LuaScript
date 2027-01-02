@@ -25,6 +25,7 @@ func (r *REPL) WatchFile(filePath string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop)
 
 	fmt.Fprintf(
 		os.Stderr,
@@ -75,20 +76,20 @@ func (r *REPL) WatchFile(filePath string) error {
 						mod.Format("15:04:05"))
 				}
 				firstRun = false
-				r.safeRunFile(absPath)
+				r.safeRunFile(ctx, absPath)
 			}
 		}
 	}
 }
 
-func (r *REPL) safeRunFile(path string) {
+func (r *REPL) safeRunFile(ctx context.Context, path string) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			fmt.Fprintf(os.Stderr, "watch: panic during run: %v\n", rec)
 		}
 	}()
 	// Report the failure and keep watching: the next save gets a fresh run.
-	if err := r.ExecFile(path); err != nil {
+	if err := r.ExecFileContext(ctx, path); err != nil {
 		fmt.Fprintln(os.Stderr, "luascript:", err)
 	}
 }

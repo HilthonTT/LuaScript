@@ -30,9 +30,9 @@ func newTime() *vm.Table {
 		return []vm.Value{time.Since(start).Seconds()}
 	})
 
-	methods.Add("sleep", func(_ *vm.VM, args []vm.Value) []vm.Value {
+	methods.Add("sleep", func(v *vm.VM, args []vm.Value) []vm.Value {
 		secs := vm.FloatArg("time.sleep", 1, args)
-		time.Sleep(native.Duration(secs, time.Second))
+		v.Sleep(native.Duration(secs, time.Second))
 		return nil
 	})
 

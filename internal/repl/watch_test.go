@@ -20,10 +20,10 @@ func TestSafeRunFileSurvivesErrors(t *testing.T) {
 		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		r.safeRunFile(p)
+		r.safeRunFile(t.Context(), p)
 		if err := r.ExecFile(p); err == nil {
 			t.Fatalf("%s: ExecFile returned nil, want an error", name)
 		}
 	}
-	r.safeRunFile(filepath.Join(dir, "missing.lsc"))
+	r.safeRunFile(t.Context(), filepath.Join(dir, "missing.lsc"))
 }

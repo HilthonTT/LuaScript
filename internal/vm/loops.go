@@ -92,6 +92,7 @@ func isNumber(v Value) bool {
 }
 
 func (v *VM) forLoop(f *CallFrame, baseSlot, target int) {
+	v.checkInterrupt()
 	idx := *v.localAt(f, baseSlot)
 	limit := *v.localAt(f, baseSlot+1)
 	step := *v.localAt(f, baseSlot+2)
@@ -144,6 +145,7 @@ func (v *VM) tForCall(f *CallFrame, baseSlot, nresults int) {
 }
 
 func (v *VM) tForLoop(f *CallFrame, baseSlot, target int) {
+	v.checkInterrupt()
 	first := *v.localAt(f, baseSlot+3)
 	if first == nil {
 		return
